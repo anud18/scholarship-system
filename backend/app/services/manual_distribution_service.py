@@ -1214,53 +1214,95 @@ class ManualDistributionService:
 
         return {"updated_count": updated_count, "synced": synced}
 
-    def _apply_distribution_outcome(
-        self,
-        item: CollegeRankingItem,
-        admin_user_id: Optional[int],
-        source: str,
-    ) -> Literal["approved", "rejected", "reverted", "skipped"]:
-        """Apply one ranking item's distribution outcome to its application.
+    @staticmethod
+    def _classify_outcome(
+        item: CollegeRankingItem, still_allocated: set[int]
+    ) -> Literal["approve", "revert", "reject", "skip"]:
+        """Decide what a ranking item's 核配 means for its application (pure).
 
-        The single place that turns a ranking item's 核配 state into the
-        user-facing application state. Used by finalize (every item) and by
-        allocate when the ranking was already finalized (#1549), so a save
-        after 確認分發 can never leave the 分發結果名單 and the application
-        status disagreeing.
+        Shared by finalize, the post-finalize save sync and the LOCKED-roster
+        precheck so the three can never disagree (#1549).
 
-        `item.application` must be loaded. Returns:
-          approved  — allocated: status approved / quota allocated
-          rejected  — not allocated, never funded: status untouched (#45)
-          reverted  — not allocated but previously funded by distribution:
-                      back to 審批中 (under_review)
-          skipped   — no live application, cancelled, renewal or pending
-                      supplementary: nothing written
+          approve — item allocated with a sub-type
+          revert  — item not allocated, but the application holds a
+                    distribution award no other finalized item backs any more
+                    → back to 審批中
+          reject  — never funded and not allocated: quota outcome only (#45)
+          skip    — nothing to write
+
+        `still_allocated` holds application ids that hold an allocated item in
+        some finalized ranking. An application can sit in more than one
+        ranking (rankings are per college × sub-type, plus NULL-college admin
+        rankings), so an unallocated duplicate row must not undo the award its
+        allocated row grants.
         """
         app = item.application
         if app is None or app.deleted_at is not None:
-            return "skipped"
-
-        # Revoked/suspended post-finalize: the cancel flow unallocated the item
-        # and owns the application state; never flip it back here.
+            return "skip"
+        # Revoked/suspended: the cancel flow unallocated the item and owns the
+        # application state; never flip it back here.
         if app.quota_allocation_status in CANCELLED_ALLOCATION_STATUSES:
-            return "skipped"
+            return "skip"
+        if item.is_allocated and item.allocated_sub_type:
+            return "approve"
+        # Funded renewals are auto-included in college rankings (#71) but their
+        # allocation state is owned by the renewal-import path, not by matrix
+        # distribution — mirroring the is_renewal.is_(False) guard in
+        # _winner_filters. Downgrading them here broke revoke/suspend and
+        # inflated rejected_count (#1171).
+        if app.is_renewal:
+            return "skip"
+        if app.id in still_allocated:
+            return "skip"
+        # Checked BEFORE the supplementary skip: a funded supplementary student
+        # whose 核配 is removed must lose the award like anyone else.
+        if app.quota_allocation_status == "allocated":
+            return "revert"
+        # Supplementary students pending a second distribution pass — leave
+        # status as 'ranked' so they appear in the next allocation.
+        if item.is_supplementary:
+            return "skip"
+        return "reject"
 
+    def _apply_distribution_outcome(
+        self,
+        item: CollegeRankingItem,
+        still_allocated: set[int],
+        admin_user_id: Optional[int],
+        source: str,
+    ) -> Literal["approve", "revert", "reject", "skip"]:
+        """Write `_classify_outcome`'s verdict onto the application (+ audit row).
+
+        The single writer that turns a ranking item's 核配 into the user-facing
+        application state, used by finalize and by allocate on a ranking that
+        was already 確認分發. `item.application` must be loaded. Roster rows of
+        reverted applications are handled by the caller (_remove_from_unlocked_rosters).
+        """
+        outcome = self._classify_outcome(item, still_allocated)
+        if outcome == "skip":
+            return outcome
+
+        app = item.application
         prior_app_state = {
             "status": app.status.value if hasattr(app.status, "value") else str(app.status),
             "quota_allocation_status": app.quota_allocation_status,
         }
 
-        if item.is_allocated and item.allocated_sub_type:
+        if outcome == "approve":
             app.status = ApplicationStatus.approved
             app.quota_allocation_status = "allocated"
             app.sub_scholarship_type = item.allocated_sub_type
             app.approved_at = datetime.now(timezone.utc)
             app.review_stage = ReviewStage.quota_distributed
-            # Backfill: an approved renewal must NEVER have NULL allocation_config_id
-            # (spec §9 — NULL would inflate §6.2 pool counts). Prefer the ranking
-            # item's consumed config; fall back to the app's own config.
-            if app.allocation_config_id is None:
-                app.allocation_config_id = item.allocation_config_id or app.scholarship_configuration_id
+            # The ranking item's consumed config is authoritative: rosters are
+            # owned by allocation_config_id, so a 核配 moved to another slot
+            # must move the application with it. Backfill from the app's own
+            # config only when the item names none (an approved renewal must
+            # NEVER have NULL allocation_config_id — spec §9).
+            if item.allocation_config_id is not None:
+                app.allocation_config_id = item.allocation_config_id
+            elif app.allocation_config_id is None:
+                app.allocation_config_id = app.scholarship_configuration_id
             new_values = {
                 "status": "approved",
                 "quota_allocation_status": "allocated",
@@ -1268,20 +1310,7 @@ class ManualDistributionService:
                 "allocation_config_id": app.allocation_config_id,
             }
             description = f"{source}: {app.app_id} approved ({item.allocated_sub_type})"
-            outcome: Literal["approved", "rejected", "reverted"] = "approved"
-        elif app.is_renewal:
-            # Funded renewals are auto-included in college rankings (#71)
-            # but their allocation state is owned by the renewal-import
-            # path, not by matrix distribution — mirroring the
-            # is_renewal.is_(False) guard in _winner_filters. Downgrading
-            # them to quota-rejected here broke revoke/suspend and
-            # inflated rejected_count (#1171).
-            return "skipped"
-        elif item.is_supplementary and not item.is_allocated:
-            # Supplementary students pending a second distribution pass —
-            # leave status as 'ranked' so they appear in the next allocation.
-            return "skipped"
-        elif app.quota_allocation_status == "allocated":
+        elif outcome == "revert":
             # Previously funded by distribution, now unallocated (a 核配 removed
             # after 確認分發): the award is gone, so the application goes back
             # to 審批中 instead of keeping an approval it no longer holds (#1549).
@@ -1299,15 +1328,13 @@ class ManualDistributionService:
                 "allocation_config_id": None,
             }
             description = f"{source}: {app.app_id} allocation removed (reverted to under_review)"
-            outcome = "reverted"
         else:
-            # Non-allocated: keep the user-facing app.status as-is
-            # (e.g. an approved-but-not-funded app stays "approved"). Only
-            # the quota_allocation_status flips to "rejected" so the
-            # distribution engine can identify non-allocated outcomes.
-            # See #45 — earlier code stomped app.status to rejected, which
-            # incorrectly told students their application was denied when
-            # in fact they passed review but missed the quota cut.
+            # Non-allocated: keep the user-facing app.status as-is (e.g. an
+            # approved-but-not-funded app stays "approved"). Only the
+            # quota_allocation_status flips to "rejected" so the distribution
+            # engine can identify non-allocated outcomes. See #45 — earlier code
+            # stomped app.status to rejected, which incorrectly told students
+            # their application was denied when they only missed the quota cut.
             item.status = "rejected"
             app.quota_allocation_status = "rejected"
             app.review_stage = ReviewStage.quota_distributed
@@ -1316,7 +1343,6 @@ class ManualDistributionService:
                 "quota_allocation_status": "rejected",
             }
             description = f"{source}: {app.app_id} not allocated (quota rejected)"
-            outcome = "rejected"
 
         if admin_user_id is not None:
             self.db.add(
@@ -1334,35 +1360,103 @@ class ManualDistributionService:
         return outcome
 
     @staticmethod
-    def _outcome_out_of_sync(item: CollegeRankingItem) -> bool:
+    def _outcome_out_of_sync(item: CollegeRankingItem, still_allocated: set[int]) -> bool:
         """Does this item's 核配 disagree with its application's distribution state?
 
-        True when an allocated item's application is not approved/allocated on
-        that sub-type, or when an unallocated item's application still holds a
-        distribution award. Lets allocate re-sync only the rows that drifted —
+        Lets the post-finalize save sync touch only rows that drifted —
         including rows saved after 確認分發 before this sync existed — without
-        re-stamping approved_at / audit rows on every untouched row.
+        re-stamping approved_at / audit rows on every untouched row (the grid
+        posts every row on save).
         """
-        app = item.application
-        if app is None or app.deleted_at is not None:
-            return False
-        if app.quota_allocation_status in CANCELLED_ALLOCATION_STATUSES:
-            return False
-        if item.is_allocated and item.allocated_sub_type:
+        outcome = ManualDistributionService._classify_outcome(item, still_allocated)
+        if outcome == "approve":
+            app = item.application
             status_value = app.status.value if hasattr(app.status, "value") else str(app.status)
             return (
                 app.quota_allocation_status != "allocated"
                 or status_value != ApplicationStatus.approved.value
                 or app.sub_scholarship_type != item.allocated_sub_type
+                or (item.allocation_config_id is not None and app.allocation_config_id != item.allocation_config_id)
             )
-        if app.is_renewal or item.is_supplementary:
-            return False
-        return app.quota_allocation_status == "allocated"
+        return outcome == "revert"
+
+    async def _still_allocated_app_ids(self, app_ids: set[int]) -> set[int]:
+        """Application ids (of `app_ids`) holding an allocated item in a finalized ranking."""
+        if not app_ids:
+            return set()
+        result = await self.db.execute(
+            select(CollegeRankingItem.application_id)
+            .join(CollegeRanking, CollegeRankingItem.ranking_id == CollegeRanking.id)
+            .where(
+                CollegeRankingItem.application_id.in_(app_ids),
+                CollegeRankingItem.is_allocated.is_(True),
+                CollegeRankingItem.allocated_sub_type.isnot(None),
+                CollegeRanking.is_finalized.is_(True),
+            )
+        )
+        return set(result.scalars().all())
+
+    async def _assert_reverts_not_in_locked_roster(
+        self, items: Sequence[CollegeRankingItem], still_allocated: set[int]
+    ) -> None:
+        """Refuse to un-award an application already on a LOCKED roster.
+
+        A LOCKED roster's Excel was already exported and is never edited
+        silently (same rule as revoke/suspend), so removing such a student's
+        核配 must go through 撤銷 instead. Runs before anything is written.
+        """
+        reverting = {
+            item.application.id: item.application.app_id
+            for item in items
+            if self._classify_outcome(item, still_allocated) == "revert"
+        }
+        if not reverting:
+            return
+        result = await self.db.execute(
+            select(PaymentRosterItem.application_id)
+            .join(PaymentRoster, PaymentRosterItem.roster_id == PaymentRoster.id)
+            .where(
+                PaymentRosterItem.application_id.in_(reverting.keys()),
+                PaymentRoster.status == RosterStatus.LOCKED,
+            )
+        )
+        locked = sorted({reverting[app_id] for app_id in result.scalars().all()})
+        if locked:
+            raise ValueError("以下申請已列入鎖定的造冊，無法直接取消核配，請改用「撤銷」：" + "、".join(locked))
+
+    async def _remove_from_unlocked_rosters(self, app_ids: Sequence[int]) -> list[int]:
+        """Hard-delete these applications' rows from non-LOCKED rosters and
+        recompute the affected rosters' totals. Returns the affected roster ids.
+
+        Shared by revoke/suspend and the post-finalize revert: once an
+        application no longer holds the award, an unlocked roster must not
+        keep paying it.
+        """
+        if not app_ids:
+            return []
+        items_result = await self.db.execute(
+            select(PaymentRosterItem)
+            .join(PaymentRoster, PaymentRosterItem.roster_id == PaymentRoster.id)
+            .where(
+                PaymentRosterItem.application_id.in_(app_ids),
+                PaymentRoster.status != RosterStatus.LOCKED,
+            )
+        )
+        items_to_delete = items_result.scalars().all()
+        affected_roster_ids = sorted({i.roster_id for i in items_to_delete})
+
+        for item in items_to_delete:
+            await self.db.delete(item)
+        await self.db.flush()  # make deletes visible to the subsequent recompute query
+
+        for roster_id in affected_roster_ids:
+            await self._recompute_roster_totals(roster_id)
+        return affected_roster_ids
 
     async def _sync_finalized_items(self, item_ids: list[int], admin_user_id: Optional[int]) -> dict[str, int]:
         """Re-apply the distribution outcome for saved items whose ranking was
         already 確認分發 (distribution_executed). See _apply_distribution_outcome."""
-        counts = {"approved": 0, "reverted": 0, "rejected": 0}
+        counts = {"approved": 0, "reverted": 0}
         if not item_ids:
             return counts
 
@@ -1375,15 +1469,25 @@ class ManualDistributionService:
                 CollegeRanking.distribution_executed.is_(True),
             )
         )
-        synced_ranking_ids: set[int] = set()
-        for item in result.scalars().all():
-            if not self._outcome_out_of_sync(item):
-                continue
-            outcome = self._apply_distribution_outcome(item, admin_user_id, "allocation saved after finalize")
-            if outcome in counts:
-                counts[outcome] += 1
-                synced_ranking_ids.add(item.ranking_id)
+        items = result.scalars().all()
+        still_allocated = await self._still_allocated_app_ids({i.application_id for i in items})
+        drifted = [item for item in items if self._outcome_out_of_sync(item, still_allocated)]
+        await self._assert_reverts_not_in_locked_roster(drifted, still_allocated)
 
+        reverted_app_ids: list[int] = []
+        synced_ranking_ids: set[int] = set()
+        for item in drifted:
+            outcome = self._apply_distribution_outcome(
+                item, still_allocated, admin_user_id, "allocation saved after finalize"
+            )
+            if outcome == "approve":
+                counts["approved"] += 1
+            elif outcome == "revert":
+                counts["reverted"] += 1
+                reverted_app_ids.append(item.application_id)
+            synced_ranking_ids.add(item.ranking_id)
+
+        await self._remove_from_unlocked_rosters(reverted_app_ids)
         if synced_ranking_ids:
             await self._recount_allocated(synced_ranking_ids)
         return counts
@@ -1391,8 +1495,7 @@ class ManualDistributionService:
     async def _recount_allocated(self, ranking_ids: set[int]) -> None:
         """Refresh CollegeRanking.allocated_count after a post-finalize sync.
 
-        Counts exactly what finalize counts as approved for that ranking: live,
-        non-cancelled applications whose item is allocated with a sub-type.
+        Counts exactly what finalize counts as approved for that ranking.
         """
         result = await self.db.execute(
             select(CollegeRankingItem)
@@ -1401,14 +1504,7 @@ class ManualDistributionService:
         )
         tallies = {rid: 0 for rid in ranking_ids}
         for item in result.scalars().all():
-            app = item.application
-            if (
-                item.is_allocated
-                and item.allocated_sub_type
-                and app is not None
-                and app.deleted_at is None
-                and app.quota_allocation_status not in CANCELLED_ALLOCATION_STATUSES
-            ):
+            if self._classify_outcome(item, set()) == "approve":
                 tallies[item.ranking_id] += 1
         rankings = await self.db.execute(select(CollegeRanking).where(CollegeRanking.id.in_(ranking_ids)))
         for ranking in rankings.scalars().all():
@@ -1487,13 +1583,22 @@ class ManualDistributionService:
         # OWN winner count, not the global one (#1138).
         approved_by_ranking: dict[int, int] = {}
 
+        # Applications backed by an allocated item anywhere in this round — an
+        # unallocated duplicate row elsewhere must not undo that award.
+        still_allocated = {item.application_id for item in items if item.is_allocated and item.allocated_sub_type}
+        await self._assert_reverts_not_in_locked_roster(items, still_allocated)
+
+        reverted_app_ids: list[int] = []
         for item in items:
-            outcome = self._apply_distribution_outcome(item, admin_user_id, "distribution finalized")
-            if outcome == "approved":
+            outcome = self._apply_distribution_outcome(item, still_allocated, admin_user_id, "distribution finalized")
+            if outcome == "approve":
                 approved_count += 1
                 approved_by_ranking[item.ranking_id] = approved_by_ranking.get(item.ranking_id, 0) + 1
-            elif outcome in ("rejected", "reverted"):
+            elif outcome in ("reject", "revert"):
                 rejected_count += 1
+                if outcome == "revert":
+                    reverted_app_ids.append(item.application_id)
+        await self._remove_from_unlocked_rosters(reverted_app_ids)
 
         # §10 quota gate — recount under SELECT FOR UPDATE before committing the
         # finalize. Reject if any consumed config is oversubscribed.
@@ -1567,6 +1672,7 @@ class ManualDistributionService:
         result = await self.db.execute(ranking_query)
         rankings = result.scalars().all()
         ranking_ids = [r.id for r in rankings]
+        round_item_ids: list[int] = []
 
         if ranking_ids:
             # Clear all allocations
@@ -1580,6 +1686,7 @@ class ManualDistributionService:
                 item.allocation_config_id = None
                 item.status = "ranked"
                 item.allocation_reason = None
+            round_item_ids = [item.id for item in items]
 
         # Resolve snapshot rows to items first (one batched query) so
         # reviewer-rejected sub-types can be batch-checked before any
@@ -1649,6 +1756,11 @@ class ManualDistributionService:
 
         await self.db.flush()
 
+        # A restore rewrites 核配 just like a save: on a ranking already 確認分發
+        # the applications must follow at once (#1549).
+        synced = await self._sync_finalized_items(round_item_ids, admin_user_id)
+        await self.db.flush()
+
         # Record this restore as a history event
         try:
             history = ManualDistributionHistory(
@@ -1670,6 +1782,7 @@ class ManualDistributionService:
             "restored_count": restored_count,
             "skipped_rejected": skipped_rejected,
             "skipped_cancelled": skipped_cancelled,
+            "synced": synced,
         }
 
     async def _validate_allocations(
@@ -2418,25 +2531,8 @@ class ManualDistributionService:
         for ri in ranking_items:
             ri.is_allocated = False
 
-        # 5. Hard-delete items in non-LOCKED rosters
-        items_result = await self.db.execute(
-            select(PaymentRosterItem)
-            .join(PaymentRoster, PaymentRosterItem.roster_id == PaymentRoster.id)
-            .where(
-                PaymentRosterItem.application_id == application_id,
-                PaymentRoster.status != RosterStatus.LOCKED,
-            )
-        )
-        items_to_delete = items_result.scalars().all()
-        affected_roster_ids = sorted({i.roster_id for i in items_to_delete})
-
-        for item in items_to_delete:
-            await self.db.delete(item)
-        await self.db.flush()  # make deletes visible to the subsequent recompute query
-
-        # 6. Recompute roster totals for affected rosters
-        for roster_id in affected_roster_ids:
-            await self._recompute_roster_totals(roster_id)
+        # 5–6. Hard-delete items in non-LOCKED rosters and recompute their totals
+        affected_roster_ids = await self._remove_from_unlocked_rosters([application_id])
 
         # 7. Audit logging moved to the endpoint (ApplicationAuditService.
         # log_application_revoke / log_application_suspend) so the row carries

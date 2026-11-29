@@ -458,6 +458,9 @@ async def restore_from_history(
             message += f" ({restore_result['skipped_rejected']} skipped: sub-type rejected in review)"
         if restore_result.get("skipped_cancelled"):
             message += f" ({restore_result['skipped_cancelled']} skipped: application revoked/suspended)"
+        synced = restore_result["synced"]
+        if synced["approved"] or synced["reverted"]:
+            message += f"; synced finalized distribution: {synced['approved']} approved, {synced['reverted']} reverted"
         return {
             "success": True,
             "message": message,

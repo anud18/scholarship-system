@@ -20,6 +20,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.application import Application
 from app.models.college_review import CollegeRanking, CollegeRankingItem
 from app.models.enums import ApplicationStatus, ReviewStage, Semester
+from app.models.payment_roster import (
+    PaymentRoster,
+    PaymentRosterItem,
+    RosterCycle,
+    RosterStatus,
+    RosterTriggerType,
+)
 from app.models.scholarship import ScholarshipConfiguration, ScholarshipType
 from app.models.user import User, UserRole, UserType
 from app.services.manual_distribution_service import ManualDistributionService
@@ -238,7 +245,7 @@ async def test_unchanged_rows_are_not_restamped(db: AsyncSession, world):
     )
     await db.commit()
 
-    assert result["synced"] == {"approved": 0, "reverted": 0, "rejected": 0}
+    assert result["synced"] == {"approved": 0, "reverted": 0}
     a = await _reload(db, world["app_a_id"])
     assert a.approved_at == before
 
@@ -285,7 +292,7 @@ async def test_save_before_finalize_does_not_touch_applications(db: AsyncSession
     )
     await db.commit()
 
-    assert result["synced"] == {"approved": 0, "reverted": 0, "rejected": 0}
+    assert result["synced"] == {"approved": 0, "reverted": 0}
     b = await _reload(db, world["app_b_id"])
     assert _status(b) == "under_review"
     assert b.quota_allocation_status == "rejected"
@@ -310,3 +317,190 @@ async def test_refinalize_reverts_a_previously_funded_unticked_row(db: AsyncSess
     a = await _reload(db, world["app_a_id"])
     assert _status(a) == "under_review"
     assert a.quota_allocation_status == "rejected"
+
+
+# --- code-review follow-ups -------------------------------------------------
+
+
+async def _add_roster(db: AsyncSession, world, app_id: int, status: RosterStatus) -> int:
+    admin = User(
+        nycu_id=f"sync_admin_{status.value}",
+        name="Admin",
+        email=f"sync_admin_{status.value}@u.edu",
+        user_type=UserType.employee,
+        role=UserRole.admin,
+    )
+    db.add(admin)
+    await db.commit()
+    await db.refresh(admin)
+    roster = PaymentRoster(
+        roster_code=f"ROSTER-SYNC-{status.value}",
+        scholarship_configuration_id=world["cfg_id"],
+        period_label="2026-12",
+        academic_year=YEAR,
+        roster_cycle=RosterCycle.MONTHLY,
+        status=status,
+        trigger_type=RosterTriggerType.MANUAL,
+        created_by=admin.id,
+    )
+    item = PaymentRosterItem(
+        roster=roster,
+        application_id=app_id,
+        student_id_number="X0000",
+        student_name="Test",
+        scholarship_name="Sync",
+        scholarship_amount=40000,
+    )
+    db.add_all([roster, item])
+    await db.commit()
+    await db.refresh(roster)
+    return roster.id
+
+
+@pytest.mark.asyncio
+async def test_untick_removes_reverted_student_from_unlocked_roster(db: AsyncSession, world):
+    roster_id = await _add_roster(db, world, world["app_a_id"], RosterStatus.DRAFT)
+
+    await world["svc"].allocate(
+        world["sch_id"], YEAR, SEM, [{"ranking_item_id": world["item_a_id"], "sub_type_code": None}], admin_user_id=1
+    )
+    await db.commit()
+
+    db.expire_all()
+    remaining = (
+        (await db.execute(select(PaymentRosterItem).where(PaymentRosterItem.roster_id == roster_id))).scalars().all()
+    )
+    assert remaining == []
+    roster = (await db.execute(select(PaymentRoster).where(PaymentRoster.id == roster_id))).scalar_one()
+    assert roster.total_applications == 0
+
+
+@pytest.mark.asyncio
+async def test_untick_refused_when_student_is_on_locked_roster(db: AsyncSession, world):
+    await _add_roster(db, world, world["app_a_id"], RosterStatus.LOCKED)
+
+    with pytest.raises(ValueError, match="撤銷"):
+        await world["svc"].allocate(
+            world["sch_id"],
+            YEAR,
+            SEM,
+            [{"ranking_item_id": world["item_a_id"], "sub_type_code": None}],
+            admin_user_id=1,
+        )
+    await db.rollback()
+
+    a = await _reload(db, world["app_a_id"])
+    assert _status(a) == "approved"
+    assert a.quota_allocation_status == "allocated"
+
+
+@pytest.mark.asyncio
+async def test_unallocated_duplicate_row_does_not_undo_an_award(db: AsyncSession, world):
+    """An application in two finalized rankings, allocated in one only, stays 已核准."""
+    dup_ranking = CollegeRanking(
+        scholarship_type_id=world["sch_id"],
+        sub_type_code="moe_1w",
+        academic_year=YEAR,
+        semester=SEM,
+        is_finalized=True,
+        ranking_status="finalized",
+        distribution_executed=True,
+    )
+    db.add(dup_ranking)
+    await db.commit()
+    await db.refresh(dup_ranking)
+    dup_item = CollegeRankingItem(
+        ranking_id=dup_ranking.id,
+        application_id=world["app_a_id"],
+        rank_position=1,
+        is_allocated=False,
+        status="ranked",
+    )
+    db.add(dup_item)
+    await db.commit()
+    await db.refresh(dup_item)
+    dup_item_id = dup_item.id
+
+    result = await world["svc"].allocate(
+        world["sch_id"], YEAR, SEM, [{"ranking_item_id": dup_item_id, "sub_type_code": None}], admin_user_id=1
+    )
+    await db.commit()
+    assert result["synced"] == {"approved": 0, "reverted": 0}
+
+    await world["svc"].finalize(world["sch_id"], YEAR, SEM, admin_user_id=1)
+    await db.commit()
+    a = await _reload(db, world["app_a_id"])
+    assert _status(a) == "approved"
+    assert a.quota_allocation_status == "allocated"
+
+
+@pytest.mark.asyncio
+async def test_moved_config_slot_follows_onto_application(db: AsyncSession, world):
+    """A drifted allocation_config_id is corrected from the ranking item."""
+    other = ScholarshipConfiguration(
+        scholarship_type_id=world["sch_id"],
+        academic_year=YEAR - 1,
+        semester=SEM,
+        config_name="sync114",
+        config_code="sync_114",
+        amount=30000,
+        currency="TWD",
+        is_active=True,
+    )
+    db.add(other)
+    await db.commit()
+    await db.refresh(other)
+    other_id = other.id  # read before _reload expires the session
+    a = await _reload(db, world["app_a_id"])
+    a.allocation_config_id = other_id
+    await db.commit()
+
+    result = await world["svc"].allocate(
+        world["sch_id"],
+        YEAR,
+        SEM,
+        [{"ranking_item_id": world["item_a_id"], "sub_type_code": "moe_1w"}],
+        admin_user_id=1,
+    )
+    await db.commit()
+
+    assert result["synced"]["approved"] == 1
+    a = await _reload(db, world["app_a_id"])
+    assert a.allocation_config_id == world["cfg_id"]
+
+
+@pytest.mark.asyncio
+async def test_funded_supplementary_student_is_reverted_on_untick(db: AsyncSession, world):
+    item_a = (
+        await db.execute(select(CollegeRankingItem).where(CollegeRankingItem.id == world["item_a_id"]))
+    ).scalar_one()
+    item_a.is_supplementary = True
+    await db.commit()
+
+    result = await world["svc"].allocate(
+        world["sch_id"], YEAR, SEM, [{"ranking_item_id": world["item_a_id"], "sub_type_code": None}], admin_user_id=1
+    )
+    await db.commit()
+
+    assert result["synced"]["reverted"] == 1
+    a = await _reload(db, world["app_a_id"])
+    assert _status(a) == "under_review"
+
+
+@pytest.mark.asyncio
+async def test_history_restore_after_finalize_syncs_applications(db: AsyncSession, world):
+    """Restoring a snapshot that swaps A for B updates both applications."""
+    out = await world["svc"].restore_from_history(
+        world["sch_id"],
+        YEAR,
+        SEM,
+        {str(world["item_b_id"]): {"sub_type": "nstc", "allocation_config_id": world["cfg_id"], "status": "allocated"}},
+        admin_user_id=1,
+    )
+    await db.commit()
+
+    assert out["synced"] == {"approved": 1, "reverted": 1}
+    a = await _reload(db, world["app_a_id"])
+    assert _status(a) == "under_review"
+    b = await _reload(db, world["app_b_id"])
+    assert _status(b) == "approved"
