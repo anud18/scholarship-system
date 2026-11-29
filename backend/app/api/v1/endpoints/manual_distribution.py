@@ -314,9 +314,24 @@ async def allocate(
             admin_user_id=current_user.id,
         )
         await db.commit()
+        synced = result["synced"]
+        logger.info(
+            "manual-distribution allocate by user %s: scholarship_type_id=%s academic_year=%s semester=%s "
+            "updated=%s synced_approved=%s synced_reverted=%s",
+            current_user.id,
+            request.scholarship_type_id,
+            request.academic_year,
+            request.semester,
+            result["updated_count"],
+            synced["approved"],
+            synced["reverted"],
+        )
+        message = f"Updated {result['updated_count']} allocations"
+        if synced["approved"] or synced["reverted"]:
+            message += f"; synced finalized distribution: {synced['approved']} approved, {synced['reverted']} reverted"
         return {
             "success": True,
-            "message": f"Updated {result['updated_count']} allocations",
+            "message": message,
             "data": result,
         }
     except ValueError as e:
@@ -339,6 +354,16 @@ async def finalize(
             admin_user_id=current_user.id,
         )
         await db.commit()
+        logger.info(
+            "manual-distribution finalize by user %s: scholarship_type_id=%s academic_year=%s semester=%s "
+            "approved=%s rejected=%s",
+            current_user.id,
+            request.scholarship_type_id,
+            request.academic_year,
+            request.semester,
+            result["approved_count"],
+            result["rejected_count"],
+        )
         return {
             "success": True,
             "message": f"Distribution finalized: {result['approved_count']} approved, {result['rejected_count']} rejected",
@@ -359,7 +384,8 @@ async def get_distribution_history(
     """Get allocation history for a scholarship/year/semester combination."""
     try:
         result = await db.execute(
-            select(ManualDistributionHistory)
+            select(ManualDistributionHistory, User.name)
+            .outerjoin(User, ManualDistributionHistory.created_by == User.id)
             .where(
                 ManualDistributionHistory.scholarship_type_id == scholarship_type_id,
                 ManualDistributionHistory.academic_year == academic_year,
@@ -367,7 +393,7 @@ async def get_distribution_history(
             )
             .order_by(ManualDistributionHistory.created_at.desc())
         )
-        histories = result.scalars().all()
+        rows = result.all()
 
         history_data = [
             {
@@ -377,8 +403,9 @@ async def get_distribution_history(
                 "total_allocated": h.total_allocated,
                 "created_at": h.created_at.isoformat() if h.created_at else None,
                 "created_by": h.created_by,
+                "created_by_name": created_by_name,
             }
-            for h in histories
+            for h, created_by_name in rows
         ]
 
         return {

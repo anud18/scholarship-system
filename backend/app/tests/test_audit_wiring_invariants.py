@@ -55,10 +55,12 @@ REQUIRED_WIRING = {
         "restore_application_allocation",
     ],
     # G3 (#965): allocation decisions audit at the service layer (the
-    # endpoints pass admin_user_id through).
+    # endpoints pass admin_user_id through). finalize's per-application audit
+    # lives in _apply_distribution_outcome, shared with the post-finalize sync
+    # that allocate runs (#1549).
     "services/manual_distribution_service.py": [
         "allocate",
-        "finalize",
+        "_apply_distribution_outcome",
     ],
     # G8 (#970): rank overwrites must leave old/new traces.
     "api/v1/endpoints/college_review/ranking_management.py": [
