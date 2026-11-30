@@ -563,8 +563,7 @@ jobs:
   # job was introduced soft-gated. A red here blocks the PR.
   e2e-smoke:
     name: E2E Smoke
-    # Pinned: ubuntu-latest is 26.04, where Playwright has no chromium build.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04  # Playwright 1.60 has no chromium build for ubuntu-latest (26.04)
     needs: [changes, backend-tests, frontend-tests]
     if: ${{ always() && !failure() && github.event_name == 'pull_request' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true') }}
     timeout-minutes: 15
