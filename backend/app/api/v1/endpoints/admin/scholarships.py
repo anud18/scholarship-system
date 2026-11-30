@@ -153,6 +153,7 @@ async def get_applications_by_scholarship(
             "status": app.status,
             "status_name": app.status_name,
             "review_stage": app.review_stage.value if hasattr(app.review_stage, "value") else app.review_stage,
+            "quota_allocation_status": app.quota_allocation_status,
             "is_deletable": not has_entered_distribution(app, distributed_ids),
             "academic_year": app.academic_year or str(datetime.now().year - 1911),  # Convert to ROC year
             "semester": app.semester.value if app.semester else "1",
