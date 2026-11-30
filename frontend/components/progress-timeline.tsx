@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import type { Locale } from "@/lib/validators";
 
 interface TimelineStep {
   id: string;
@@ -29,22 +30,50 @@ interface ProgressTimelineProps {
   isLoading?: boolean;
   showProgress?: boolean;
   showLegend?: boolean;
+  locale?: Locale;
 }
 
-const LEGEND_ITEMS = [
-  { swatch: "bg-emerald-50 border-emerald-300", label: "綠底：已完成" },
-  { swatch: "bg-blue-50 border-blue-300", label: "藍底：進行中，尚未完成" },
-  { swatch: "bg-gray-50 border-gray-300", label: "灰底：尚未開始" },
-];
+const LEGEND_SWATCHES = {
+  completed: "bg-emerald-50 border-emerald-300",
+  current: "bg-blue-50 border-blue-300",
+  pending: "bg-gray-50 border-gray-300",
+  rejected: "bg-rose-50 border-rose-300",
+} as const;
 
-function TimelineLegend() {
+const LEGEND_TEXT: Record<Locale, { heading: string; labels: Record<keyof typeof LEGEND_SWATCHES, string> }> = {
+  zh: {
+    heading: "說明：",
+    labels: {
+      completed: "綠底：已完成",
+      current: "藍底：尚未完成",
+      pending: "灰底：尚未開始",
+      rejected: "紅底：已退件或終止，請洽院辦",
+    },
+  },
+  en: {
+    heading: "Legend:",
+    labels: {
+      completed: "Green: completed",
+      current: "Blue: not yet completed",
+      pending: "Grey: not started",
+      rejected: "Red: returned or closed, please contact the college office",
+    },
+  },
+};
+
+function TimelineLegend({ locale }: { locale: Locale }) {
+  const text = LEGEND_TEXT[locale];
+  const items = (Object.keys(LEGEND_SWATCHES) as Array<keyof typeof LEGEND_SWATCHES>).map(key => ({
+    swatch: LEGEND_SWATCHES[key],
+    label: text.labels[key],
+  }));
   return (
     <div
       data-testid="progress-timeline-legend"
       className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600"
     >
-      <span className="font-medium text-gray-700">說明：</span>
-      {LEGEND_ITEMS.map(item => (
+      <span className="font-medium text-gray-700">{text.heading}</span>
+      {items.map(item => (
         <span key={item.label} className="flex items-center gap-1.5">
           <span className={cn("inline-block h-3 w-3 rounded-sm border", item.swatch)} />
           {item.label}
@@ -61,6 +90,7 @@ export function ProgressTimeline({
   isLoading = false,
   showProgress = true,
   showLegend = false,
+  locale = "zh",
 }: ProgressTimelineProps) {
   // Calculate overall progress
   const completedSteps = steps.filter(s => s.status === "completed").length;
@@ -131,7 +161,7 @@ export function ProgressTimeline({
           </div>
         )}
 
-        {showLegend && <TimelineLegend />}
+        {showLegend && <TimelineLegend locale={locale} />}
 
         {/* 載入狀態 */}
         {isLoading && (
@@ -164,7 +194,7 @@ export function ProgressTimeline({
                   </div>
 
                   {/* Step Info */}
-                  <div className="mt-3 text-center min-w-[120px] max-w-[140px]">
+                  <div className="mt-3 text-center min-w-[120px] max-w-[180px]">
                     <div className="text-xs font-semibold text-gray-400 mb-1">
                       {index + 1}/{totalSteps}
                     </div>
@@ -222,7 +252,7 @@ export function ProgressTimeline({
         </div>
       )}
 
-      {showLegend && <TimelineLegend />}
+      {showLegend && <TimelineLegend locale={locale} />}
 
       {/* Timeline Steps */}
       {steps.map((step, index) => {

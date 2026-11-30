@@ -1033,7 +1033,7 @@ export function EnhancedStudentPortal({
   const renderApplicationCard = (application: Application) => (
     <Card key={application.id} className="mb-4">
       <CardHeader>
-        {/* 狀態/階段 badge 不對學生顯示 — 核定結果請洽院辦，進度看時間軸。 */}
+        {/* 狀態/階段 badge 不對學生顯示 — 核定結果由學院另行通知，進度看時間軸。 */}
         <CardTitle className="flex items-center justify-between">
           <span>{application.scholarship_type}</span>
         </CardTitle>
@@ -1049,6 +1049,7 @@ export function EnhancedStudentPortal({
           steps={getApplicationTimeline(application, locale)}
           showProgress={false}
           showLegend
+          locale={locale}
         />
         {application.status === "draft" && (
           <div className="mt-4 flex justify-end space-x-2">
@@ -1216,6 +1217,7 @@ export function EnhancedStudentPortal({
                           orientation="horizontal"
                           showProgress={false}
                           showLegend
+                          locale={locale}
                         />
                       </CardContent>
                     </Card>

@@ -31,11 +31,19 @@ describe("ProgressTimeline", () => {
 
       expect(screen.getByTestId("progress-timeline-legend")).toBeInTheDocument();
       expect(screen.getByText("綠底：已完成")).toBeInTheDocument();
-      expect(screen.getByText("藍底：進行中，尚未完成")).toBeInTheDocument();
+      expect(screen.getByText("藍底：尚未完成")).toBeInTheDocument();
+      expect(screen.getByText("紅底：已退件或終止，請洽院辦")).toBeInTheDocument();
       expect(screen.getByText("申請學生已送出申請件。")).toBeInTheDocument();
       expect(screen.getByText("獎學金申請案尚未完成核定。")).toBeInTheDocument();
     }
   );
+
+  it("renders the legend in English when locale is en", () => {
+    render(<ProgressTimeline steps={steps} showProgress={false} showLegend locale="en" />);
+
+    expect(screen.getByText("Green: completed")).toBeInTheDocument();
+    expect(screen.queryByText("綠底：已完成")).not.toBeInTheDocument();
+  });
 
   it("hides the legend by default", () => {
     render(<ProgressTimeline steps={steps} showProgress={false} />);

@@ -691,6 +691,7 @@ export function ApplicationDetailDialog({
                   steps={getApplicationTimeline(application, locale)}
                   showProgress={false}
                   showLegend
+                  locale={locale}
                 />
               </CardContent>
             </Card>

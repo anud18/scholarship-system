@@ -306,12 +306,12 @@ describe("Application Helpers", () => {
       ]);
     });
 
-    it("omits the description on a rejected step", () => {
+    it("tells the student to contact the college office on a rejected step", () => {
       const app = { ...mockApplication, status: "rejected", review_stage: "college_review" };
       const timeline = getApplicationTimeline(app, "zh");
 
       expect(timeline[3].status).toBe("rejected");
-      expect(timeline[3].description).toBeUndefined();
+      expect(timeline[3].description).toBe("申請案已退件或終止，請洽院辦。");
     });
 
     it("provides English descriptions", () => {

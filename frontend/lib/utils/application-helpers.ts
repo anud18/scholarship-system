@@ -44,7 +44,7 @@ export type TimelineStep = {
 
 type StepDescriptionPair = { done: string; notDone: string };
 
-// 時間軸各步驟說明:綠底(completed)用 done,藍底/灰底用 notDone
+// 時間軸各步驟說明:綠底(completed)用 done,藍底/灰底用 notDone,紅底用 TERMINATED_DESCRIPTION
 const STEP_DESCRIPTIONS: Record<string, Record<Locale, StepDescriptionPair>> = {
   submit: {
     zh: { done: "申請學生已送出申請件。", notDone: "申請學生尚未送出申請件。" },
@@ -73,14 +73,19 @@ const STEP_DESCRIPTIONS: Record<string, Record<Locale, StepDescriptionPair>> = {
       notDone: "獎學金申請案尚未完成核定。",
     },
     en: {
-      done: "The application has been finalized; the college will notify you of the result.",
+      done: "The application has been finalized; the college will announce the result.",
       notDone: "The application has not yet been finalized.",
     },
   },
 };
 
+const TERMINATED_DESCRIPTION: Record<Locale, string> = {
+  zh: "申請案已退件或終止，請洽院辦。",
+  en: "The application was returned or closed; please contact the college office.",
+};
+
 const describeStep = (step: TimelineStep, locale: Locale): string | undefined => {
-  if (step.status === "rejected") return undefined;
+  if (step.status === "rejected") return TERMINATED_DESCRIPTION[locale];
   const pair = STEP_DESCRIPTIONS[step.id]?.[locale];
   if (!pair) return undefined;
   return step.status === "completed" ? pair.done : pair.notDone;
@@ -212,7 +217,7 @@ export const getApplicationTimeline = (
   const hasDistributionOutcome =
     status === "approved" || hasReachedStage(reviewStage, "quota_distributed");
 
-  // 最終步驟只揭露「結果已出爐,請洽院辦」,不揭露是否獲獎,
+  // 最終步驟只揭露「已完成核定,結果由學院另行通知」,不揭露是否獲獎,
   // 因此以管理員的「開放學院查看分發結果」開關為打勾時機。
   const getFinalStepStatus = (): TimelineStep["status"] => {
     if (isTerminated) return "rejected";
