@@ -245,6 +245,11 @@ export interface FinalizeRequest {
 
 export interface AllocateResult {
   updated_count: number;
+  /**
+   * Applications re-synced because their ranking was already 確認分發:
+   * approved = newly 已核准, reverted = 核配 removed → back to 審批中.
+   */
+  synced: { approved: number; reverted: number };
 }
 
 export interface FinalizeResult {
@@ -260,6 +265,7 @@ export interface DistributionHistoryRecord {
   total_allocated: number | null;
   created_at: string | null;
   created_by: number | null;
+  created_by_name: string | null;
 }
 
 export interface RestoreRequest {

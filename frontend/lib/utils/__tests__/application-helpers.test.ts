@@ -12,6 +12,7 @@ import {
   BadgeVariant,
   isDocumentListedInScholarshipCard,
   isDocumentUploadRequired,
+  getDisplayStatusInfo,
 } from "../application-helpers";
 import {
   ApplicationStatus,
@@ -717,5 +718,32 @@ describe("isDocumentUploadRequired", () => {
 
   it("excludes inactive documents", () => {
     expect(isDocumentUploadRequired({ ...base, is_active: false })).toBe(false);
+  });
+});
+
+describe("getDisplayStatusInfo distribution labels", () => {
+  it("shows 已審核 for an approved, allocated application", () => {
+    const info = getDisplayStatusInfo(
+      { status: "approved", review_stage: "quota_distributed", quota_allocation_status: "allocated" },
+      "zh"
+    );
+    expect(info.statusLabel).toBe("已審核");
+  });
+
+  it("shows 未獲分發 when the quota was rejected, whatever the status", () => {
+    for (const status of ["under_review", "approved"]) {
+      const info = getDisplayStatusInfo(
+        { status, review_stage: "quota_distributed", quota_allocation_status: "rejected" },
+        "zh"
+      );
+      expect(info.statusLabel).toBe("未獲分發");
+    }
+  });
+
+  it("keeps the status label before distribution and for terminal statuses", () => {
+    expect(getDisplayStatusInfo({ status: "under_review" }, "zh").statusLabel).toBe("審批中");
+    expect(
+      getDisplayStatusInfo({ status: "rejected", quota_allocation_status: "rejected" }, "zh").statusLabel
+    ).toBe("已駁回");
   });
 });

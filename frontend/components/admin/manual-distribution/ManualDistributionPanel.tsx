@@ -831,9 +831,14 @@ export function ManualDistributionPanel({
         allocations,
       });
       if (resp.success) {
+        const synced = resp.data?.synced;
+        const syncNote =
+          synced && (synced.approved > 0 || synced.reverted > 0)
+            ? `；已確認分發，同步更新申請狀態：核准 ${synced.approved} 人、退回審批中 ${synced.reverted} 人`
+            : "";
         setSaveMessage({
           type: "success",
-          text: `已儲存 ${resp.data?.updated_count ?? 0} 筆分配`,
+          text: `已儲存 ${resp.data?.updated_count ?? 0} 筆分配${syncNote}`,
         });
         // Reload students AND quota together (same pattern as finalize/restore)
         // so the matrix sees a consistent server snapshot — refetching quota
@@ -2377,6 +2382,11 @@ export function ManualDistributionPanel({
                                   }
                                 )
                               : "未知時間"}
+                            {record.created_by_name
+                              ? ` · ${record.created_by_name}`
+                              : record.created_by
+                                ? ` · 使用者 #${record.created_by}`
+                                : ""}
                           </div>
                         </div>
                         <Button

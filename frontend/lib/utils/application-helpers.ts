@@ -252,8 +252,44 @@ export const shouldShowReviewStage = (
 };
 
 // 獲取顯示狀態 - 返回狀態和階段的組合資訊
+// Statuses whose own label must win over the distribution outcome.
+const DISTRIBUTION_LABEL_EXEMPT_STATUSES = new Set<string>([
+  ApplicationStatus.DRAFT,
+  ApplicationStatus.REJECTED,
+  ApplicationStatus.RETURNED,
+  ApplicationStatus.WITHDRAWN,
+  ApplicationStatus.CANCELLED,
+  ApplicationStatus.DELETED,
+]);
+
+// After 確認分發 the distribution result is what admins care about: a funded
+// application reads 已審核, one that missed the quota reads 未獲分發.
+const getDistributionStatusOverride = (
+  application: { status: string; quota_allocation_status?: string | null },
+  locale: Locale
+): { label: string; variant: BadgeVariant } | null => {
+  if (DISTRIBUTION_LABEL_EXEMPT_STATUSES.has(application.status)) return null;
+  if (
+    application.quota_allocation_status === "allocated" &&
+    application.status === ApplicationStatus.APPROVED
+  ) {
+    return { label: locale === "zh" ? "已審核" : "Awarded", variant: "default" };
+  }
+  if (application.quota_allocation_status === "rejected") {
+    return {
+      label: locale === "zh" ? "未獲分發" : "Not Allocated",
+      variant: "secondary",
+    };
+  }
+  return null;
+};
+
 export const getDisplayStatusInfo = (
-  application: { status: string; review_stage?: string },
+  application: {
+    status: string;
+    review_stage?: string;
+    quota_allocation_status?: string | null;
+  },
   locale: Locale
 ): {
   showStatus: boolean;
@@ -282,12 +318,16 @@ export const getDisplayStatusInfo = (
     }
   }
 
+  const distributionOverride = getDistributionStatusOverride(application, locale);
+
   return {
     showStatus: true, // 狀態永遠顯示
     showStage: shouldShowReviewStage(application.status, reviewStage),
-    statusLabel: getApplicationStatusLabel(status, locale),
+    statusLabel:
+      distributionOverride?.label ?? getApplicationStatusLabel(status, locale),
     stageLabel,
-    statusVariant: getApplicationStatusBadgeVariant(status),
+    statusVariant:
+      distributionOverride?.variant ?? getApplicationStatusBadgeVariant(status),
     stageVariant,
   };
 };
