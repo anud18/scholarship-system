@@ -165,7 +165,8 @@ jobs:
 
   e2e-full:
     name: E2E Full
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest is 26.04, where Playwright has no chromium build.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:
