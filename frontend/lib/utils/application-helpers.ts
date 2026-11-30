@@ -37,8 +37,53 @@ export type BadgeVariant = "secondary" | "default" | "outline" | "destructive";
 export type TimelineStep = {
   id: string;
   title: string;
+  description?: string;
   status: "completed" | "current" | "pending" | "rejected";
   date: string;
+};
+
+type StepDescriptionPair = { done: string; notDone: string };
+
+// 時間軸各步驟說明:綠底(completed)用 done,藍底/灰底用 notDone
+const STEP_DESCRIPTIONS: Record<string, Record<Locale, StepDescriptionPair>> = {
+  submit: {
+    zh: { done: "申請學生已送出申請件。", notDone: "申請學生尚未送出申請件。" },
+    en: {
+      done: "The student has submitted the application.",
+      notDone: "The student has not yet submitted the application.",
+    },
+  },
+  professor_review: {
+    zh: { done: "指導教授已完成申請件審核。", notDone: "指導教授尚未完成申請件審核。" },
+    en: {
+      done: "The advisor has completed the review.",
+      notDone: "The advisor has not yet completed the review.",
+    },
+  },
+  college_review: {
+    zh: { done: "所屬學院已完成申請件審核。", notDone: "所屬學院尚未完成申請件審核。" },
+    en: {
+      done: "The college has completed the review.",
+      notDone: "The college has not yet completed the review.",
+    },
+  },
+  final_decision: {
+    zh: {
+      done: "獎學金申請案已完成核定，核定結果將由學院另行通知。",
+      notDone: "獎學金申請案尚未完成核定。",
+    },
+    en: {
+      done: "The application has been finalized; the college will notify you of the result.",
+      notDone: "The application has not yet been finalized.",
+    },
+  },
+};
+
+const describeStep = (step: TimelineStep, locale: Locale): string | undefined => {
+  if (step.status === "rejected") return undefined;
+  const pair = STEP_DESCRIPTIONS[step.id]?.[locale];
+  if (!pair) return undefined;
+  return step.status === "completed" ? pair.done : pair.notDone;
 };
 
 // 格式化日期
@@ -213,11 +258,11 @@ export const getApplicationTimeline = (
     });
   }
 
-  // 4. 已核定(請洽院辦) — 僅在管理員開放學院查看分發結果後才打勾
+  // 4. 已核定 — 僅在管理員開放學院查看分發結果後才打勾
   const finalStepStatus = getFinalStepStatus();
   steps.push({
     id: "final_decision",
-    title: locale === "zh" ? "已核定(請洽院辦)" : "Finalized (Contact College Office)",
+    title: locale === "zh" ? "已核定" : "Finalized",
     status: finalStepStatus,
     date: isTerminated
       ? formatDate(application.reviewed_at, locale)
@@ -226,7 +271,7 @@ export const getApplicationTimeline = (
         : "",
   });
 
-  return steps;
+  return steps.map(step => ({ ...step, description: describeStep(step, locale) }));
 };
 
 

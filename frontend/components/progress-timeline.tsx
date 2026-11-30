@@ -28,6 +28,30 @@ interface ProgressTimelineProps {
   orientation?: "vertical" | "horizontal";
   isLoading?: boolean;
   showProgress?: boolean;
+  showLegend?: boolean;
+}
+
+const LEGEND_ITEMS = [
+  { swatch: "bg-emerald-50 border-emerald-300", label: "綠底：已完成" },
+  { swatch: "bg-blue-50 border-blue-300", label: "藍底：進行中，尚未完成" },
+  { swatch: "bg-gray-50 border-gray-300", label: "灰底：尚未開始" },
+];
+
+function TimelineLegend() {
+  return (
+    <div
+      data-testid="progress-timeline-legend"
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600"
+    >
+      <span className="font-medium text-gray-700">說明：</span>
+      {LEGEND_ITEMS.map(item => (
+        <span key={item.label} className="flex items-center gap-1.5">
+          <span className={cn("inline-block h-3 w-3 rounded-sm border", item.swatch)} />
+          {item.label}
+        </span>
+      ))}
+    </div>
+  );
 }
 
 export function ProgressTimeline({
@@ -36,6 +60,7 @@ export function ProgressTimeline({
   orientation = "vertical",
   isLoading = false,
   showProgress = true,
+  showLegend = false,
 }: ProgressTimelineProps) {
   // Calculate overall progress
   const completedSteps = steps.filter(s => s.status === "completed").length;
@@ -106,6 +131,8 @@ export function ProgressTimeline({
           </div>
         )}
 
+        {showLegend && <TimelineLegend />}
+
         {/* 載入狀態 */}
         {isLoading && (
           <div className="flex items-center justify-center py-8">
@@ -144,6 +171,9 @@ export function ProgressTimeline({
                     <h4 className={cn("text-sm font-medium mb-1", colors.text)}>
                       {step.title}
                     </h4>
+                    {step.description && (
+                      <p className="text-xs text-gray-600 mb-1">{step.description}</p>
+                    )}
                     {step.date && (
                       <div className={cn("text-xs", colors.text)}>
                         {step.date}
@@ -191,6 +221,8 @@ export function ProgressTimeline({
           <Progress value={progressPercentage} className="h-2" />
         </div>
       )}
+
+      {showLegend && <TimelineLegend />}
 
       {/* Timeline Steps */}
       {steps.map((step, index) => {

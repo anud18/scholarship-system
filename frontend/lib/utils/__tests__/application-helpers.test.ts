@@ -125,7 +125,7 @@ describe("Application Helpers", () => {
       approved_at: "2025-01-04T10:00:00Z",
       // getApplicationTimeline conditionalizes professor/college review steps
       // on these flags. Tests below expect the full 4-step timeline:
-      // 提交申請 → 教授審核 → 學院審核 → 已核定(請洽院辦)
+      // 提交申請 → 教授審核 → 學院審核 → 已核定
       requires_professor_recommendation: true,
       requires_college_review: true,
     };
@@ -141,7 +141,7 @@ describe("Application Helpers", () => {
       expect(timeline[1].status).toBe("pending");
       expect(timeline[2].title).toBe("學院審核");
       expect(timeline[2].status).toBe("pending");
-      expect(timeline[3].title).toBe("已核定(請洽院辦)");
+      expect(timeline[3].title).toBe("已核定");
       expect(timeline[3].status).toBe("pending");
     });
 
@@ -156,7 +156,7 @@ describe("Application Helpers", () => {
       expect(timeline[1].status).toBe("current");
       expect(timeline[2].title).toBe("College Review");
       expect(timeline[2].status).toBe("pending");
-      expect(timeline[3].title).toBe("Finalized (Contact College Office)");
+      expect(timeline[3].title).toBe("Finalized");
       expect(timeline[3].status).toBe("pending");
     });
 
@@ -266,7 +266,61 @@ describe("Application Helpers", () => {
 
       expect(timeline).toHaveLength(2);
       expect(timeline[0].title).toBe("提交申請");
-      expect(timeline[1].title).toBe("已核定(請洽院辦)");
+      expect(timeline[1].title).toBe("已核定");
+    });
+
+    it("describes each step as not-yet-done until it turns green", () => {
+      const timeline = getApplicationTimeline(
+        { ...mockApplication, status: "draft", review_stage: "student_draft" },
+        "zh"
+      );
+
+      expect(timeline.map(s => s.description)).toEqual([
+        "申請學生尚未送出申請件。",
+        "指導教授尚未完成申請件審核。",
+        "所屬學院尚未完成申請件審核。",
+        "獎學金申請案尚未完成核定。",
+      ]);
+    });
+
+    it("describes completed steps as done", () => {
+      const app = {
+        ...mockApplication,
+        status: "approved",
+        review_stage: "quota_distributed",
+        allow_college_view_distribution: true,
+      };
+      const timeline = getApplicationTimeline(app, "zh");
+
+      expect(timeline.map(s => s.status)).toEqual([
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+      ]);
+      expect(timeline.map(s => s.description)).toEqual([
+        "申請學生已送出申請件。",
+        "指導教授已完成申請件審核。",
+        "所屬學院已完成申請件審核。",
+        "獎學金申請案已完成核定，核定結果將由學院另行通知。",
+      ]);
+    });
+
+    it("omits the description on a rejected step", () => {
+      const app = { ...mockApplication, status: "rejected", review_stage: "college_review" };
+      const timeline = getApplicationTimeline(app, "zh");
+
+      expect(timeline[3].status).toBe("rejected");
+      expect(timeline[3].description).toBeUndefined();
+    });
+
+    it("provides English descriptions", () => {
+      const timeline = getApplicationTimeline(mockApplication, "en");
+
+      expect(timeline[0].description).toBe("The student has submitted the application.");
+      expect(timeline[1].description).toBe(
+        "The advisor has not yet completed the review."
+      );
     });
   });
 

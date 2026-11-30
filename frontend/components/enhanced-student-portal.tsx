@@ -1048,6 +1048,7 @@ export function EnhancedStudentPortal({
         <ProgressTimeline
           steps={getApplicationTimeline(application, locale)}
           showProgress={false}
+          showLegend
         />
         {application.status === "draft" && (
           <div className="mt-4 flex justify-end space-x-2">
@@ -1183,7 +1184,7 @@ export function EnhancedStudentPortal({
                         )}
                       </div>
                       {/* 不顯示申請狀態 badge：核定結果一律由院辦告知
-                          (見時間軸的「已核定(請洽院辦)」)，學生端只看審核進度。 */}
+                          (見時間軸的「已核定」步驟說明)，學生端只看審核進度。 */}
                       <div className="flex flex-col items-end gap-1">
                         {app.status ===
                           ApplicationStatus.CANCELLED_BY_CHALLENGE && (
@@ -1214,6 +1215,7 @@ export function EnhancedStudentPortal({
                           steps={getApplicationTimeline(app, locale)}
                           orientation="horizontal"
                           showProgress={false}
+                          showLegend
                         />
                       </CardContent>
                     </Card>
