@@ -1,6 +1,8 @@
 # GitHub Pages portal + static admin tools (docs/pages/** → site root):
 #   https://anud18.github.io/scholarship-system/                 portal
 #   https://anud18.github.io/scholarship-system/renewal-compare/ 續領名單比對
+#   https://anud18.github.io/scholarship-system/applicant-stats/ 申請人數統計
+#   https://anud18.github.io/scholarship-system/college-sort/    造冊與分發名單依學院排序
 #   https://anud18.github.io/scholarship-system/e2e/             nightly report
 #
 # nightly.yml publish-e2e-report deploys the same layout every night, and

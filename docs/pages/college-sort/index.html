@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- 造冊 / 分發名單 hold PII (身分證字號、帳號、學號). connect-src 'none'
+       guarantees the page cannot send them anywhere: everything runs in this tab. -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>造冊與分發名單依學院排序</title>
+  <link rel="stylesheet" href="../shared/tool.css">
+</head>
+<body>
+  <main class="page">
+    <header class="page-header">
+      <a class="back" href="../">← 回首頁</a>
+      <h1>造冊與分發名單依學院排序</h1>
+      <p class="lead">上傳系統匯出的分發名單與造冊，依各學院編號（1. 人文藝術與社會學院 … 19. 產學創新研究學院）重新排列學生，再下載排序後的檔案。</p>
+    </header>
+
+    <section class="notice" aria-label="隱私說明">
+      <strong>資料不會離開您的電腦。</strong>
+      檔案只在此瀏覽器分頁內讀取與排序，不會上傳到任何伺服器（本頁的安全政策禁止對外連線）；關閉分頁即清除。
+    </section>
+
+    <section class="card">
+      <h2><span class="step">1</span>分發名單</h2>
+      <p class="hint">例如「分發名單_博士生獎學金_115學年度.xlsx」。每個含「學院」、「姓名」欄的工作表都會依學院排序，並重新編「序號」。</p>
+      <label id="distribution-drop" class="dropzone">
+        <input id="distribution-file" class="visually-hidden" type="file" accept=".xlsx">
+        <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+        <span class="drop-title">拖曳檔案到這裡，或<span class="drop-link">選擇檔案</span></span>
+        <span class="drop-hint">.xlsx，一次一個檔案；重新選擇會取代</span>
+      </label>
+      <p id="distribution-status" class="status" role="status"></p>
+    </section>
+
+    <section class="card">
+      <h2><span class="step">2</span>造冊</h2>
+      <p class="hint">例如「造冊.xlsx」。造冊沒有學院欄，會以「姓名」對照分發名單找出學院；含「姓名」、「身分證字號」欄的工作表都會排序，其他工作表（如造冊資訊）保持原樣。</p>
+      <label id="roster-drop" class="dropzone">
+        <input id="roster-file" class="visually-hidden" type="file" accept=".xlsx">
+        <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+        <span class="drop-title">拖曳檔案到這裡，或<span class="drop-link">選擇檔案</span></span>
+        <span class="drop-hint">.xlsx，一次一個檔案；重新選擇會取代</span>
+      </label>
+      <p id="roster-status" class="status" role="status"></p>
+      <p id="roster-pending" class="hint" hidden>請再上傳分發名單，造冊需要它來判定每位學生的學院。</p>
+    </section>
+
+    <section id="results" class="card" hidden>
+      <div class="results-head">
+        <h2><span class="step">3</span>排序結果</h2>
+        <div class="filters">
+          <button id="download-distribution" type="button" class="primary">下載排序後分發名單 (.xlsx)</button>
+          <button id="download-roster" type="button" class="primary">下載排序後造冊 (.xlsx)</button>
+        </div>
+      </div>
+      <p class="hint">同一學院內維持原檔順序；不在各學院編號表的學院排在其後，造冊中在分發名單查不到或學院不唯一的學生排在最後。</p>
+      <ul id="warnings" class="warnings" hidden></ul>
+      <div id="tables"></div>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"
+          integrity="sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz"
+          crossorigin="anonymous"></script>
+  <script src="../shared/dom.js"></script>
+  <script src="../applicant-stats/stats.js"></script>
+  <script src="sort.js"></script>
+  <script src="workbook.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
