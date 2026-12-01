@@ -32,7 +32,7 @@ describe("ProgressTimeline", () => {
       expect(screen.getByTestId("progress-timeline-legend")).toBeInTheDocument();
       expect(screen.getByText("綠底：已完成")).toBeInTheDocument();
       expect(screen.getByText("藍底：尚未完成")).toBeInTheDocument();
-      expect(screen.getByText("紅底：已退件或終止，請洽院辦")).toBeInTheDocument();
+      expect(screen.queryByText(/紅底/)).not.toBeInTheDocument();
       expect(screen.getByText("申請學生已送出申請件。")).toBeInTheDocument();
       expect(screen.getByText("獎學金申請案尚未完成核定。")).toBeInTheDocument();
     }

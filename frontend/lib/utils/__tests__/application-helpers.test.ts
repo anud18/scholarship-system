@@ -236,7 +236,7 @@ describe("Application Helpers", () => {
       expect(timeline[3].status).toBe("current");
     });
 
-    it("marks the final step rejected for cancelled_by_challenge", () => {
+    it("leaves the final step unfinished (no red) for cancelled_by_challenge", () => {
       const app = {
         ...mockApplication,
         status: "cancelled_by_challenge",
@@ -245,15 +245,20 @@ describe("Application Helpers", () => {
       };
       const timeline = getApplicationTimeline(app, "zh");
 
-      expect(timeline[3].status).toBe("rejected");
+      expect(timeline[3].status).toBe("pending");
     });
 
     it("should return correct timeline for rejected status", () => {
       const rejectedApp = { ...mockApplication, status: "rejected", review_stage: "college_reviewed" };
       const timeline = getApplicationTimeline(rejectedApp, "zh");
 
-      expect(timeline[0].status).toBe("completed");
-      expect(timeline[3].status).toBe("rejected");
+      expect(timeline.map(s => s.status)).toEqual([
+        "completed",
+        "completed",
+        "completed",
+        "pending",
+      ]);
+      expect(timeline[3].date).toBe("");
     });
 
     it("skips professor/college steps when the scholarship does not require them", () => {
@@ -306,12 +311,16 @@ describe("Application Helpers", () => {
       ]);
     });
 
-    it("tells the student to contact the college office on a rejected step", () => {
-      const app = { ...mockApplication, status: "rejected", review_stage: "college_review" };
-      const timeline = getApplicationTimeline(app, "zh");
+    it("never produces a red (rejected) step for terminated applications", () => {
+      for (const status of ["rejected", "returned", "withdrawn", "cancelled", "cancelled_by_challenge"]) {
+        const timeline = getApplicationTimeline(
+          { ...mockApplication, status, review_stage: "college_review" },
+          "zh"
+        );
 
-      expect(timeline[3].status).toBe("rejected");
-      expect(timeline[3].description).toBe("申請案已退件或終止，請洽院辦。");
+        expect(timeline.map(s => s.status)).not.toContain("rejected");
+        expect(timeline[3].description).toBe("獎學金申請案尚未完成核定。");
+      }
     });
 
     it("provides English descriptions", () => {

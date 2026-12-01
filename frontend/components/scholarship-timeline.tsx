@@ -44,7 +44,7 @@ interface ScholarshipTimelineProps {
 interface TimelineStep {
   id: string;
   title: string;
-  status: "completed" | "current" | "pending" | "rejected";
+  status: "completed" | "current" | "pending";
   date?: string;
   estimatedDate?: string;
 }

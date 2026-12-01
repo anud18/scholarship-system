@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle, Clock, Circle, AlertCircle, User } from "lucide-react";
+import { CheckCircle, Clock, Circle, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -11,7 +11,7 @@ interface TimelineStep {
   id: string;
   title: string;
   description?: string;
-  status: "completed" | "current" | "pending" | "rejected";
+  status: "completed" | "current" | "pending";
   date?: string;
   estimatedDate?: string;
   stepNumber?: number;
@@ -37,7 +37,6 @@ const LEGEND_SWATCHES = {
   completed: "bg-emerald-50 border-emerald-300",
   current: "bg-blue-50 border-blue-300",
   pending: "bg-gray-50 border-gray-300",
-  rejected: "bg-rose-50 border-rose-300",
 } as const;
 
 const LEGEND_TEXT: Record<Locale, { heading: string; labels: Record<keyof typeof LEGEND_SWATCHES, string> }> = {
@@ -47,7 +46,6 @@ const LEGEND_TEXT: Record<Locale, { heading: string; labels: Record<keyof typeof
       completed: "綠底：已完成",
       current: "藍底：尚未完成",
       pending: "灰底：尚未開始",
-      rejected: "紅底：已退件或終止，請洽院辦",
     },
   },
   en: {
@@ -56,7 +54,6 @@ const LEGEND_TEXT: Record<Locale, { heading: string; labels: Record<keyof typeof
       completed: "Green: completed",
       current: "Blue: not yet completed",
       pending: "Grey: not started",
-      rejected: "Red: returned or closed, please contact the college office",
     },
   },
 };
@@ -104,8 +101,6 @@ export function ProgressTimeline({
         return <CheckCircle className="h-5 w-5" />;
       case "current":
         return <Clock className="h-5 w-5" />;
-      case "rejected":
-        return <AlertCircle className="h-5 w-5" />;
       default:
         return <Circle className="h-5 w-5" />;
     }
@@ -126,13 +121,6 @@ export function ProgressTimeline({
           text: "text-blue-700",
           icon: "text-blue-600",
           line: "bg-blue-500",
-        };
-      case "rejected":
-        return {
-          bg: "bg-rose-50 border-rose-200",
-          text: "text-rose-700",
-          icon: "text-rose-600",
-          line: "bg-rose-500",
         };
       default:
         return {
