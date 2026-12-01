@@ -582,6 +582,7 @@ class ApplicationListResponse(BaseModel):
     status: str
     status_name: Optional[str]
     review_stage: Optional[str] = None  # 審核階段（用於前端進度顯示）
+    quota_allocation_status: Optional[str] = None  # 分發結果（列表顯示 已審核 / 未獲分發）
     is_deletable: Optional[bool] = Field(
         None,
         description="管理員是否可刪除此申請（尚未進入分發階段）；僅 admin 申請案件列表填寫",

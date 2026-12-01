@@ -138,6 +138,7 @@ interface DashboardApplication {
   status: string;
   status_name?: string;
   review_stage?: string;
+  quota_allocation_status?: string | null;
   /** Server-computed: admin may hard-delete until the application enters 分發階段 */
   is_deletable?: boolean;
   submitted_at?: string;
@@ -256,6 +257,7 @@ const transformApplicationData = (app: any): DashboardApplication => {
     status: app.status,
     status_name: app.status_name,
     review_stage: app.review_stage,
+    quota_allocation_status: app.quota_allocation_status,
     is_deletable: app.is_deletable,
     submitted_at: app.submitted_at,
     professor_review_items: app.professor_review_items || [],
