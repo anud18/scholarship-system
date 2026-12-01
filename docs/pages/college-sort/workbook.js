@@ -20,6 +20,9 @@
     return String(value);
   }
 
+  const isFormula = (value) =>
+    value != null && typeof value === "object" && ("formula" in value || "sharedFormula" in value);
+
   function sheetRows(worksheet) {
     const rows = [];
     for (let r = 1; r <= worksheet.rowCount; r += 1) {
@@ -66,6 +69,10 @@
       const cell = row.getCell(c);
       if (cell.note) {
         throw new Error(`工作表「${worksheet.name}」第 ${rowNumber} 列含儲存格註解，無法安全排序。`);
+      }
+      // Moved formulas would keep pointing at their old rows.
+      if (isFormula(cell.value)) {
+        throw new Error(`工作表「${worksheet.name}」${cell.address} 含公式，無法安全排序；請先將公式轉為數值。`);
       }
       cells.push({ value: cell.value, style: structuredClone(cell.style || {}) });
     }

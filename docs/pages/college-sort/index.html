@@ -26,12 +26,12 @@
 
     <section class="card">
       <h2><span class="step">1</span>分發名單</h2>
-      <p class="hint">例如「分發名單_博士生獎學金_115學年度.xlsx」。每個含「學院」、「姓名」欄的工作表都會依學院排序，並重新編「序號」。</p>
+      <p class="hint">例如「分發名單_博士生獎學金_115學年度.xlsx」。每個含「學院」、「姓名」欄的工作表都會依學院排序，並重新編「序號」。造冊含續領生或往年分發的學生時，請一併選取那些年度的分發名單，造冊才查得到他們的學院。</p>
       <label id="distribution-drop" class="dropzone">
-        <input id="distribution-file" class="visually-hidden" type="file" accept=".xlsx">
+        <input id="distribution-file" class="visually-hidden" type="file" accept=".xlsx" multiple>
         <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
         <span class="drop-title">拖曳檔案到這裡，或<span class="drop-link">選擇檔案</span></span>
-        <span class="drop-hint">.xlsx，一次一個檔案；重新選擇會取代</span>
+        <span class="drop-hint">.xlsx，可一次選取多個檔案；重新選擇會取代全部</span>
       </label>
       <p id="distribution-status" class="status" role="status"></p>
     </section>
@@ -53,7 +53,7 @@
       <div class="results-head">
         <h2><span class="step">3</span>排序結果</h2>
         <div class="filters">
-          <button id="download-distribution" type="button" class="primary">下載排序後分發名單 (.xlsx)</button>
+          <button id="download-distribution" type="button" class="primary">下載排序後分發名單 (.xlsx，每個檔案各一份)</button>
           <button id="download-roster" type="button" class="primary">下載排序後造冊 (.xlsx)</button>
         </div>
       </div>

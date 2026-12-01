@@ -77,32 +77,37 @@
   }
 
   function makeRanker() {
-    const firstSeen = new Map();
-    return (college) => {
-      if (college.index >= 0) return college.index;
-      const base = college.unresolved ? UNRESOLVED_RANK_BASE : UNKNOWN_RANK_BASE;
-      const key = `${base}:${college.label}`;
-      if (!firstSeen.has(key)) firstSeen.set(key, firstSeen.size);
-      return base + firstSeen.get(key);
+    const baseOf = (college) => (college.unresolved ? UNRESOLVED_RANK_BASE : UNKNOWN_RANK_BASE);
+    const keyOf = (college) => `${baseOf(college)}:${college.label}`;
+    return (colleges) => {
+      const firstSeen = [...new Set(colleges.filter((c) => c.index < 0).map(keyOf))];
+      return (college) => (college.index >= 0 ? college.index : baseOf(college) + firstSeen.indexOf(keyOf(college)));
     };
   }
 
-  /** entries: [{ rowIndex, name, college }] in sheet order → stable plan. */
-  function buildPlan(kind, rows, headerRow, entries, seqColumn, warnings) {
-    const rankOf = makeRanker();
-    const ranked = entries.map((entry, i) => ({ ...entry, rank: rankOf(entry.college), i }));
-    const sorted = [...ranked].sort((a, b) => a.rank - b.rank || a.i - b.i);
+  const rankFor = makeRanker();
 
-    const groups = [];
-    sorted.forEach((entry) => {
+  /** 0 = numbered college, 1 = college outside the table, 2 = unresolved row. */
+  const tierOf = (college) => (college.index >= 0 ? 0 : college.unresolved ? 2 : 1);
+
+  /** Consecutive entries of the same rank → [{ rank, tier, no, label, count }]. */
+  function groupRuns(sorted) {
+    return sorted.reduce((groups, entry) => {
       const last = groups[groups.length - 1];
       if (last && last.rank === entry.rank) {
-        last.count += 1;
-        return;
+        return [...groups.slice(0, -1), { ...last, count: last.count + 1 }];
       }
       const no = entry.college.index >= 0 ? entry.college.index + 1 : null;
-      groups.push({ rank: entry.rank, no, label: entry.college.label, count: 1 });
-    });
+      const group = { rank: entry.rank, tier: tierOf(entry.college), no, label: entry.college.label, count: 1 };
+      return [...groups, group];
+    }, []);
+  }
+
+  /** entries: [{ rowIndex, name, college, warning }] in sheet order → stable plan. */
+  function buildPlan(kind, rows, headerRow, entries, seqColumn) {
+    const rankOf = rankFor(entries.map((entry) => entry.college));
+    const ranked = entries.map((entry, i) => ({ ...entry, rank: rankOf(entry.college), i }));
+    const sorted = [...ranked].sort((a, b) => a.rank - b.rank || a.i - b.i);
 
     const firstDataRow = headerRow + 1;
     const seqValue = seqColumn === -1 ? null : Number((rows[firstDataRow] || [])[seqColumn]);
@@ -114,8 +119,8 @@
       entries: sorted.map(({ name, college }) => ({ name, college })),
       seqColumn,
       seqStart: Number.isInteger(seqValue) ? seqValue : 1,
-      groups: groups.map(({ no, label, count }) => ({ no, label, count })),
-      warnings,
+      groups: groupRuns(sorted),
+      warnings: entries.map((entry) => entry.warning).filter(Boolean),
     };
   }
 
@@ -124,55 +129,62 @@
     const header = rows[headerRow];
     const nameCol = columnOf(header, NAME_HEADER);
     const collegeCol = columnOf(header, COLLEGE_HEADER);
-    const warnings = [];
     const entries = dataRowIndexes(rows, headerRow, nameCol).map((rowIndex) => {
       const row = rows[rowIndex] || [];
       const name = compact(row[nameCol]);
       const college = resolveCollege(row[collegeCol]);
-      if (college.index === -1) {
-        warnings.push(`第 ${rowIndex + 1} 列「${name || "（無姓名）"}」的學院「${college.label}」不在各學院編號表中，排在最後。`);
-      }
-      return { rowIndex, name, college };
+      const warning =
+        college.index === -1
+          ? `第 ${rowIndex + 1} 列「${name || "（無姓名）"}」的學院「${college.label}」不在各學院編號表中，排在最後。`
+          : null;
+      return { rowIndex, name, college, warning };
     });
-    return buildPlan("distribution", rows, headerRow, entries, findSeqColumn(rows, headerRow), warnings);
+    return buildPlan("distribution", rows, headerRow, entries, findSeqColumn(rows, headerRow));
   }
 
-  /** 姓名 → { college, ambiguous } from every 分發名單 sheet plan. */
+  /** 姓名 → { college, ambiguous, labels } from every 分發名單 sheet plan (any number of files). */
   function buildCollegeLookup(distributionPlans) {
-    const lookup = new Map();
-    distributionPlans.forEach((plan) =>
-      plan.entries.forEach(({ name, college }) => {
-        if (!name) return;
-        const seen = lookup.get(name);
-        if (!seen) lookup.set(name, { college, ambiguous: false, labels: [college.label] });
-        else if (!seen.labels.includes(college.label)) {
-          lookup.set(name, { ...seen, ambiguous: true, labels: [...seen.labels, college.label] });
-        }
-      }),
-    );
-    return lookup;
+    const named = distributionPlans.flatMap((plan) => plan.entries).filter(({ name }) => name);
+    return named.reduce((lookup, { name, college }) => {
+      const seen = lookup.get(name);
+      if (!seen) return new Map(lookup).set(name, { college, ambiguous: false, labels: [college.label] });
+      if (seen.labels.includes(college.label)) return lookup;
+      return new Map(lookup).set(name, { ...seen, ambiguous: true, labels: [...seen.labels, college.label] });
+    }, new Map());
+  }
+
+  const unresolved = (label) => ({ index: -1, label, unresolved: true });
+
+  function rosterEntry(rowIndex, name, hit, isDuplicate) {
+    const where = `第 ${rowIndex + 1} 列「${name || "（無姓名）"}」`;
+    if (!hit) {
+      return { rowIndex, name, college: unresolved(NOT_FOUND_LABEL), warning: `${where}在分發名單中找不到，排在最後。` };
+    }
+    if (hit.ambiguous) {
+      const warning = `${where}在分發名單中出現在多個學院（${hit.labels.join("、")}），排在最後。`;
+      return { rowIndex, name, college: unresolved(AMBIGUOUS_LABEL), warning };
+    }
+    if (isDuplicate) {
+      // Two roster rows with one 姓名 may be two different students: never guess.
+      const warning = `${where}在此工作表出現不只一次，無法以姓名確認學院，排在最後。`;
+      return { rowIndex, name, college: unresolved(AMBIGUOUS_LABEL), warning };
+    }
+    // A college outside 各學院編號 is already warned about on the 分發名單 row.
+    return { rowIndex, name, college: hit.college, warning: null };
   }
 
   function planRosterSheet(rows, lookup) {
     const { headerRow } = classifySheet(rows);
     const nameCol = columnOf(rows[headerRow], NAME_HEADER);
-    const warnings = [];
-    const entries = dataRowIndexes(rows, headerRow, nameCol).map((rowIndex) => {
-      const name = compact((rows[rowIndex] || [])[nameCol]);
-      const hit = lookup.get(name);
-      const where = `第 ${rowIndex + 1} 列「${name || "（無姓名）"}」`;
-      if (!hit) {
-        warnings.push(`${where}在分發名單中找不到，排在最後。`);
-        return { rowIndex, name, college: { index: -1, label: NOT_FOUND_LABEL, unresolved: true } };
-      }
-      if (hit.ambiguous) {
-        warnings.push(`${where}在分發名單中出現在多個學院（${hit.labels.join("、")}），排在最後。`);
-        return { rowIndex, name, college: { index: -1, label: AMBIGUOUS_LABEL, unresolved: true } };
-      }
-      // A college outside 各學院編號 is already warned about on the 分發名單 row.
-      return { rowIndex, name, college: hit.college };
-    });
-    return buildPlan("roster", rows, headerRow, entries, -1, warnings);
+    const named = dataRowIndexes(rows, headerRow, nameCol).map((rowIndex) => ({
+      rowIndex,
+      name: compact((rows[rowIndex] || [])[nameCol]),
+    }));
+    const countOf = (name) => named.filter((row) => row.name === name).length;
+    const entries = named.map(({ rowIndex, name }) =>
+      rosterEntry(rowIndex, name, lookup.get(name), name !== "" && countOf(name) > 1),
+    );
+    return buildPlan("roster", rows, headerRow, entries, -1);
   }
 
   /** Plain-row version of what workbook.js does to the real sheet (used by tests). */
