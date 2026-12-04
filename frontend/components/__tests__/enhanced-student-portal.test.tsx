@@ -371,7 +371,7 @@ describe("EnhancedStudentPortal", () => {
     expect(screen.getByText("Submit Application")).toBeInTheDocument();
     expect(screen.getByText("Professor Review")).toBeInTheDocument();
     expect(
-      screen.getByText("Finalized (Contact College Office)")
+      screen.getByText("Finalized")
     ).toBeInTheDocument();
   });
 
@@ -394,7 +394,7 @@ describe("EnhancedStudentPortal", () => {
     // timeline's final step is the only signal the portal gives.
     expect(screen.queryByText("Approved")).not.toBeInTheDocument();
     expect(
-      screen.getByText("Finalized (Contact College Office)")
+      screen.getByText("Finalized")
     ).toBeInTheDocument();
   });
 

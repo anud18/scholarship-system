@@ -37,8 +37,52 @@ export type BadgeVariant = "secondary" | "default" | "outline" | "destructive";
 export type TimelineStep = {
   id: string;
   title: string;
-  status: "completed" | "current" | "pending" | "rejected";
+  description?: string;
+  status: "completed" | "current" | "pending";
   date: string;
+};
+
+type StepDescriptionPair = { done: string; notDone: string };
+
+// 時間軸各步驟說明:綠底(completed)用 done,藍底/灰底用 notDone
+const STEP_DESCRIPTIONS: Record<string, Record<Locale, StepDescriptionPair>> = {
+  submit: {
+    zh: { done: "申請學生已送出申請件。", notDone: "申請學生尚未送出申請件。" },
+    en: {
+      done: "The student has submitted the application.",
+      notDone: "The student has not yet submitted the application.",
+    },
+  },
+  professor_review: {
+    zh: { done: "指導教授已完成申請件審核。", notDone: "指導教授尚未完成申請件審核。" },
+    en: {
+      done: "The advisor has completed the review.",
+      notDone: "The advisor has not yet completed the review.",
+    },
+  },
+  college_review: {
+    zh: { done: "所屬學院已完成申請件審核。", notDone: "所屬學院尚未完成申請件審核。" },
+    en: {
+      done: "The college has completed the review.",
+      notDone: "The college has not yet completed the review.",
+    },
+  },
+  final_decision: {
+    zh: {
+      done: "獎學金申請案已完成核定，核定結果將由學院另行通知。",
+      notDone: "獎學金申請案尚未完成核定。",
+    },
+    en: {
+      done: "The application has been finalized; the college will announce the result.",
+      notDone: "The application has not yet been finalized.",
+    },
+  },
+};
+
+const describeStep = (step: TimelineStep, locale: Locale): string | undefined => {
+  const pair = STEP_DESCRIPTIONS[step.id]?.[locale];
+  if (!pair) return undefined;
+  return step.status === "completed" ? pair.done : pair.notDone;
 };
 
 // 格式化日期
@@ -127,12 +171,7 @@ export const getApplicationTimeline = (
     entryStage: string,
     exitStage: string,
     hasCompletedEvidence?: boolean
-  ): "completed" | "current" | "pending" | "rejected" => {
-    // 如果被拒絕,且已達到該階段,標記為 rejected
-    if (status === "rejected" && hasReachedStage(reviewStage, entryStage)) {
-      return "rejected";
-    }
-
+  ): TimelineStep["status"] => {
     // 如果有明確的完成證據 (如審核記錄),或已進入後續階段
     if (hasCompletedEvidence || hasReachedStage(reviewStage, exitStage)) {
       return "completed";
@@ -167,10 +206,11 @@ export const getApplicationTimeline = (
   const hasDistributionOutcome =
     status === "approved" || hasReachedStage(reviewStage, "quota_distributed");
 
-  // 最終步驟只揭露「結果已出爐,請洽院辦」,不揭露是否獲獎,
+  // 最終步驟只揭露「已完成核定,結果由學院另行通知」,不揭露是否獲獎,
   // 因此以管理員的「開放學院查看分發結果」開關為打勾時機。
+  // 時間軸只用綠(已)/藍(尚未)/灰(尚未開始),不顯示紅色;終止的申請停在未完成。
   const getFinalStepStatus = (): TimelineStep["status"] => {
-    if (isTerminated) return "rejected";
+    if (isTerminated) return "pending";
     if (!hasDistributionOutcome) return "pending";
     return allowCollegeViewDistribution ? "completed" : "current";
   };
@@ -213,20 +253,16 @@ export const getApplicationTimeline = (
     });
   }
 
-  // 4. 已核定(請洽院辦) — 僅在管理員開放學院查看分發結果後才打勾
+  // 4. 已核定 — 僅在管理員開放學院查看分發結果後才打勾
   const finalStepStatus = getFinalStepStatus();
   steps.push({
     id: "final_decision",
-    title: locale === "zh" ? "已核定(請洽院辦)" : "Finalized (Contact College Office)",
+    title: locale === "zh" ? "已核定" : "Finalized",
     status: finalStepStatus,
-    date: isTerminated
-      ? formatDate(application.reviewed_at, locale)
-      : finalStepStatus === "completed"
-        ? formatDate(application.approved_at, locale)
-        : "",
+    date: finalStepStatus === "completed" ? formatDate(application.approved_at, locale) : "",
   });
 
-  return steps;
+  return steps.map(step => ({ ...step, description: describeStep(step, locale) }));
 };
 
 
