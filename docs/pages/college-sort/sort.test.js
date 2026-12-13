@@ -137,6 +137,46 @@ test("a re-uploaded sorted 造冊 is still a roster and its check columns are ov
   assert.deepEqual(CS.applyOrder(once, plan), once);
 });
 
+test("colleges outside the table come in the 分發名單's order in the 造冊 too", () => {
+  const dist = [
+    ["序號", "學院", "姓名"],
+    [1, "外太空學院", "甲"],
+    [2, "月球學院", "乙"],
+  ];
+  const roster = [
+    ["身分證字號", "姓名"],
+    ["假1", "乙"],
+    ["假2", "甲"],
+  ];
+  const lookup = CS.buildCollegeLookup([CS.planDistributionSheet(dist)]);
+  const sorted = CS.applyOrder(roster, CS.planRosterSheet(roster, lookup));
+  assert.deepEqual(sorted.slice(1).map((r) => [r[1], r[4]]), [
+    ["甲", 1],
+    ["乙", 2],
+  ]);
+});
+
+test("check columns are reused only when all three are side by side", () => {
+  const lookup = CS.buildCollegeLookup([CS.planDistributionSheet(DISTRIBUTION)]);
+  const once = CS.applyOrder(ROSTER, CS.planRosterSheet(ROSTER, lookup));
+  const broken = once.map((row) => [...row.slice(0, 5), ...row.slice(6)]); // 排序學院 deleted
+  assert.equal(CS.planRosterSheet(broken, lookup).checkColumn, 6, "fresh set after the last filled column");
+});
+
+test("columns after the check columns move with their row", () => {
+  const lookup = CS.buildCollegeLookup([CS.planDistributionSheet(DISTRIBUTION)]);
+  const once = CS.applyOrder(ROSTER, CS.planRosterSheet(ROSTER, lookup));
+  const withNote = once.map((row, r) => [...row, r === 0 ? "備註" : `note-${row[1].trim()}`]);
+  const again = CS.applyOrder(withNote, CS.planRosterSheet(withNote, lookup));
+  again.slice(1).forEach((row) => assert.equal(row[7], `note-${row[1].trim()}`));
+});
+
+test("trailing empty cells do not push the check columns to the right", () => {
+  const padded = ROSTER.map((row) => [...row, null, ""]);
+  const lookup = CS.buildCollegeLookup([CS.planDistributionSheet(DISTRIBUTION)]);
+  assert.equal(CS.planRosterSheet(padded, lookup).checkColumn, 4);
+});
+
 test("distribution sheets get no check columns", () => {
   assert.equal(CS.planDistributionSheet(DISTRIBUTION).checkColumn, -1);
 });

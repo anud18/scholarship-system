@@ -10,6 +10,7 @@
 
   const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   const CHECK_WIDTHS = Object.freeze([14, 22, 14]);
+  const VISUAL_STYLE_KEYS = Object.freeze(["font", "border", "fill", "alignment"]);
 
   /** ExcelJS cell value → the plain value sort.js compares. */
   function plainValue(value) {
@@ -83,26 +84,31 @@
   const fingerprint = (snapshot, skipCol) =>
     JSON.stringify(snapshot.cells.filter((_, c) => c !== skipCol).map((cell) => plainValue(cell.value)));
 
-  /** Write one cell in a check column, styled like the row's last original cell. */
+  /**
+   * Write one check cell, looking like the row's last data cell. Only the visual
+   * style is copied: a date/custom number format would garble 編號 and 序號.
+   */
   function writeCheckCell(row, col, value, styleSource) {
+    const source = structuredClone(styleSource.style || {});
     const cell = row.getCell(col);
     cell.value = value;
-    cell.style = structuredClone(styleSource.style || {});
+    cell.style = Object.fromEntries(VISUAL_STYLE_KEYS.filter((key) => source[key]).map((key) => [key, source[key]]));
   }
 
   /** 排序學院編號 / 排序學院 / 分發名單序號 so the new order can be checked in Excel. */
-  function writeCheckColumns(worksheet, plan, width) {
-    if (plan.checkColumn === -1) return;
+  function writeCheckColumns(worksheet, plan) {
+    if (plan.checkColumn === -1 || plan.checkColumn === 0) return;
+    const lastDataCol = plan.checkColumn; // 1-based index of the column just before the check block
     const header = worksheet.getRow(plan.headerRow + 1);
     plan.checkHeaders.forEach((label, i) => {
       const col = plan.checkColumn + 1 + i;
-      writeCheckCell(header, col, label, header.getCell(width));
+      writeCheckCell(header, col, label, header.getCell(lastDataCol));
       const column = worksheet.getColumn(col);
       if (!column.width) column.width = CHECK_WIDTHS[i];
     });
     plan.checkValues.forEach((values, k) => {
       const row = worksheet.getRow(plan.firstDataRow + 1 + k);
-      values.forEach((value, i) => writeCheckCell(row, plan.checkColumn + 1 + i, value, row.getCell(width)));
+      values.forEach((value, i) => writeCheckCell(row, plan.checkColumn + 1 + i, value, row.getCell(lastDataCol)));
     });
   }
 
@@ -113,8 +119,9 @@
     if (plan.order.length === 0) return;
     assertNoMergesInData(worksheet, firstRow, lastRow);
 
-    // Existing check columns (a re-uploaded sorted 造冊) are rewritten, not moved.
-    const width = plan.checkColumn === -1 ? worksheet.columnCount : plan.checkColumn;
+    // Move every column (incl. old check columns and anything after them); the
+    // check columns are overwritten afterwards.
+    const width = worksheet.columnCount;
     const before = plan.order.map((rowIndex) => snapshotRow(worksheet, rowIndex + 1, width));
     before.forEach((snapshot, k) => {
       const row = worksheet.getRow(firstRow + k);
@@ -133,7 +140,7 @@
     if (key(after) !== key(before)) {
       throw new Error(`工作表「${worksheet.name}」排序後資料不一致，已停止匯出。`);
     }
-    writeCheckColumns(worksheet, plan, width);
+    writeCheckColumns(worksheet, plan);
   }
 
   /** plans: Map<worksheet index, plan>. Downloads a sorted copy of the original file. */

@@ -57,8 +57,8 @@
     const headerRow = findHeaderRow(rows);
     if (headerRow === -1) return { kind: "other", headerRow };
     const header = rows[headerRow];
-    if (columnOf(header, ROSTER_ID_HEADER) !== -1) return { kind: "roster", headerRow };
     if (columnOf(header, COLLEGE_HEADER) !== -1) return { kind: "distribution", headerRow };
+    if (columnOf(header, ROSTER_ID_HEADER) !== -1) return { kind: "roster", headerRow };
     return { kind: "other", headerRow };
   }
 
@@ -113,13 +113,11 @@
    * the rest keep sheet order after them.
    */
   function buildPlan(kind, rows, headerRow, entries, seqColumn, checkColumn) {
-    const rankOf = rankFor(entries.map((entry) => entry.college));
     const unplaced = (i) => Number.MAX_SAFE_INTEGER - entries.length + i;
-    const ranked = entries.map((entry, i) => ({
-      ...entry,
-      rank: rankOf(entry.college),
-      within: entry.position == null ? unplaced(i) : entry.position,
-    }));
+    const placed = entries.map((entry, i) => ({ ...entry, within: entry.position == null ? unplaced(i) : entry.position }));
+    // Colleges outside the table rank by first appearance in 分發名單 order, so a 造冊 matches it.
+    const rankOf = rankFor([...placed].sort((a, b) => a.within - b.within).map((entry) => entry.college));
+    const ranked = placed.map((entry) => ({ ...entry, rank: rankOf(entry.college) }));
     const sorted = [...ranked].sort((a, b) => a.rank - b.rank || a.within - b.within);
 
     const firstDataRow = headerRow + 1;
@@ -206,11 +204,18 @@
     return { rowIndex, name, college: hit.college, warning: null, position: hit.position, distSeq: hit.seq };
   }
 
-  /** Reuse the check columns of an already-sorted 造冊; otherwise append after the last column. */
+  const filledWidth = (row) => (row || []).reduce((width, cell, c) => (compact(cell) === "" ? width : c + 1), 0);
+
+  /**
+   * Reuse the check columns of an already-sorted 造冊 when all three are still
+   * side by side; otherwise append a fresh set after the last filled column.
+   */
   function checkColumnOf(rows, headerRow) {
-    const existing = columnOf(rows[headerRow], CHECK_HEADERS[0]);
-    if (existing !== -1) return existing;
-    return rows.reduce((width, row) => Math.max(width, (row || []).length), 0);
+    const header = rows[headerRow] || [];
+    const existing = columnOf(header, CHECK_HEADERS[0]);
+    const intact = existing !== -1 && CHECK_HEADERS.every((label, i) => compact(header[existing + i]) === label);
+    if (intact) return existing;
+    return rows.reduce((width, row) => Math.max(width, filledWidth(row)), 0);
   }
 
   function planRosterSheet(rows, lookup) {
