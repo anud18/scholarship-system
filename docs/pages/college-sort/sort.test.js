@@ -79,8 +79,8 @@ test("planRosterSheet looks colleges up by 姓名 and puts unmatched names last"
   const plan = CS.planRosterSheet(ROSTER, lookup);
   assert.equal(plan.firstDataRow, 1);
   assert.equal(plan.seqColumn, -1);
-  // 王乙(人社院) → 王丙, 王甲 (醫學院, roster order) → 王丁 (unknown college) → 陳無 (not found)
-  assert.deepEqual(plan.order, [4, 1, 5, 2, 3]);
+  // 王乙(人社院) → 王甲, 王丙 (醫學院, in the sorted 分發名單's order) → 王丁 (unknown college) → 陳無 (not found)
+  assert.deepEqual(plan.order, [4, 5, 1, 2, 3]);
   const { no, label, count } = plan.groups.at(-1);
   assert.deepEqual({ no, label, count }, { no: null, label: "（分發名單查無此人）", count: 1 });
   assert.match(plan.warnings.join("\n"), /第 4 列.*分發名單中找不到/);
@@ -110,7 +110,35 @@ test("roster colleges can come from several 分發名單 files (e.g. a 續領 li
   const lookup = CS.buildCollegeLookup([CS.planDistributionSheet(DISTRIBUTION), CS.planDistributionSheet(renewal)]);
   const plan = CS.planRosterSheet(ROSTER, lookup);
   assert.equal(plan.warnings.some((w) => /陳無/.test(w)), false);
-  assert.deepEqual(plan.order, [4, 3, 1, 5, 2], "理學院(5) sits between 人社院(1) and 醫學院(16)");
+  assert.deepEqual(plan.order, [4, 3, 5, 1, 2], "理學院(5) sits between 人社院(1) and 醫學院(16)");
+});
+
+test("roster sheets get 排序學院編號 / 排序學院 / 分發名單序號 check columns", () => {
+  const lookup = CS.buildCollegeLookup([CS.planDistributionSheet(DISTRIBUTION)]);
+  const plan = CS.planRosterSheet(ROSTER, lookup);
+  assert.equal(plan.checkColumn, 4, "appended right after the last column");
+  const sorted = CS.applyOrder(ROSTER, plan);
+  assert.deepEqual(sorted[0].slice(4), ["排序學院編號", "排序學院", "分發名單序號"]);
+  assert.deepEqual(sorted.slice(1).map((r) => [r[1].trim(), ...r.slice(4)]), [
+    ["王 乙", 1, "人文藝術與社會學院", 11],
+    ["王甲", 16, "醫學院", 13],
+    ["王丙", 16, "醫學院", 14],
+    ["王丁", null, "外太空學院", 15],
+    ["陳無", null, "（分發名單查無此人）", null],
+  ]);
+});
+
+test("a re-uploaded sorted 造冊 is still a roster and its check columns are overwritten, not duplicated", () => {
+  const lookup = CS.buildCollegeLookup([CS.planDistributionSheet(DISTRIBUTION)]);
+  const once = CS.applyOrder(ROSTER, CS.planRosterSheet(ROSTER, lookup));
+  assert.equal(CS.classifySheet(once).kind, "roster");
+  const plan = CS.planRosterSheet(once, lookup);
+  assert.equal(plan.checkColumn, 4);
+  assert.deepEqual(CS.applyOrder(once, plan), once);
+});
+
+test("distribution sheets get no check columns", () => {
+  assert.equal(CS.planDistributionSheet(DISTRIBUTION).checkColumn, -1);
 });
 
 test("the same student on two distribution sheets under one college is not ambiguous", () => {

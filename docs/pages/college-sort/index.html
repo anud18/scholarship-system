@@ -38,7 +38,7 @@
 
     <section class="card">
       <h2><span class="step">2</span>造冊</h2>
-      <p class="hint">例如「造冊.xlsx」。造冊沒有學院欄，會以「姓名」對照分發名單找出學院；含「姓名」、「身分證字號」欄的工作表都會排序，其他工作表（如造冊資訊）保持原樣。</p>
+      <p class="hint">例如「造冊.xlsx」。造冊沒有學院欄，會以「姓名」對照分發名單找出學院；含「姓名」、「身分證字號」欄的工作表都會排序，其他工作表（如造冊資訊）保持原樣。排序後的造冊最右側會多出「排序學院編號」、「排序學院」、「分發名單序號」三欄，方便核對。</p>
       <label id="roster-drop" class="dropzone">
         <input id="roster-file" class="visually-hidden" type="file" accept=".xlsx">
         <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
@@ -57,7 +57,7 @@
           <button id="download-roster" type="button" class="primary">下載排序後造冊 (.xlsx)</button>
         </div>
       </div>
-      <p class="hint">同一學院內維持原檔順序；不在各學院編號表的學院排在其後，造冊中在分發名單查不到或學院不唯一的學生排在最後。</p>
+      <p class="hint">依各學院編號排序。同一學院內，分發名單維持原檔順序，造冊則依排序後分發名單的順序（與分發名單逐列對應）；不在各學院編號表的學院排在其後，造冊中在分發名單查不到或學院不唯一的學生排在最後。</p>
       <ul id="warnings" class="warnings" hidden></ul>
       <div id="tables"></div>
     </section>

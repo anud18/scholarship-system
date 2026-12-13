@@ -4,10 +4,13 @@
  * Works on a sheet as plain rows (arrays of cell values). A 分發名單 sheet
  * has a 學院 column; a 造冊 sheet does not, so its rows get their college by
  * looking the student's 姓名 up in the 分發名單. Rows are ordered by the
- * office's 各學院編號 (ApplicantStats.COLLEGES), stable within a college;
- * colleges outside that table come next, then rows whose college cannot be
- * determined. A plan only lists the new row order — workbook.js moves the
- * actual cells so the file keeps its formatting.
+ * office's 各學院編號 (ApplicantStats.COLLEGES); within a college a 分發名單
+ * keeps its own order and a 造冊 follows the sorted 分發名單's order, so the
+ * two files line up row for row. Colleges outside that table come next, then
+ * rows whose college cannot be determined. 造冊 sheets also get check
+ * columns (排序學院編號 / 排序學院 / 分發名單序號) so the order can be
+ * verified in Excel. A plan only lists the new row order and those values —
+ * workbook.js moves the actual cells so the file keeps its formatting.
  *
  * Loaded as a classic <script> (window.CollegeSort) and via require() in
  * the Node tests.
@@ -31,6 +34,7 @@
   const NOT_FOUND_LABEL = "（分發名單查無此人）";
   const AMBIGUOUS_LABEL = "（分發名單中學院不唯一）";
   const SORTED_SUFFIX = "_依學院排序";
+  const CHECK_HEADERS = Object.freeze(["排序學院編號", "排序學院", "分發名單序號"]);
 
   // Sort ranks: template colleges by 編號, then other college names, then unresolved rows.
   const UNKNOWN_RANK_BASE = COLLEGES.length;
@@ -53,8 +57,8 @@
     const headerRow = findHeaderRow(rows);
     if (headerRow === -1) return { kind: "other", headerRow };
     const header = rows[headerRow];
-    if (columnOf(header, COLLEGE_HEADER) !== -1) return { kind: "distribution", headerRow };
     if (columnOf(header, ROSTER_ID_HEADER) !== -1) return { kind: "roster", headerRow };
+    if (columnOf(header, COLLEGE_HEADER) !== -1) return { kind: "distribution", headerRow };
     return { kind: "other", headerRow };
   }
 
@@ -103,22 +107,42 @@
     }, []);
   }
 
-  /** entries: [{ rowIndex, name, college, warning }] in sheet order → stable plan. */
-  function buildPlan(kind, rows, headerRow, entries, seqColumn) {
+  /**
+   * entries: [{ rowIndex, name, college, warning, position?, distSeq? }] in sheet
+   * order → plan. Within a college, entries with a 分發名單 position follow it;
+   * the rest keep sheet order after them.
+   */
+  function buildPlan(kind, rows, headerRow, entries, seqColumn, checkColumn) {
     const rankOf = rankFor(entries.map((entry) => entry.college));
-    const ranked = entries.map((entry, i) => ({ ...entry, rank: rankOf(entry.college), i }));
-    const sorted = [...ranked].sort((a, b) => a.rank - b.rank || a.i - b.i);
+    const unplaced = (i) => Number.MAX_SAFE_INTEGER - entries.length + i;
+    const ranked = entries.map((entry, i) => ({
+      ...entry,
+      rank: rankOf(entry.college),
+      within: entry.position == null ? unplaced(i) : entry.position,
+    }));
+    const sorted = [...ranked].sort((a, b) => a.rank - b.rank || a.within - b.within);
 
     const firstDataRow = headerRow + 1;
     const seqValue = seqColumn === -1 ? null : Number((rows[firstDataRow] || [])[seqColumn]);
+    const seqStart = Number.isInteger(seqValue) ? seqValue : 1;
+    const hasCheck = checkColumn !== -1;
     return {
       kind,
       headerRow,
       firstDataRow,
       order: sorted.map((entry) => entry.rowIndex),
-      entries: sorted.map(({ name, college }) => ({ name, college })),
+      entries: sorted.map(({ name, college }, k) => ({ name, college, seq: seqColumn === -1 ? null : seqStart + k })),
       seqColumn,
-      seqStart: Number.isInteger(seqValue) ? seqValue : 1,
+      seqStart,
+      checkColumn,
+      checkHeaders: hasCheck ? CHECK_HEADERS : [],
+      checkValues: hasCheck
+        ? sorted.map(({ college, distSeq }) => [
+            college.index >= 0 ? college.index + 1 : null,
+            college.label,
+            distSeq == null ? null : distSeq,
+          ])
+        : [],
       groups: groupRuns(sorted),
       warnings: entries.map((entry) => entry.warning).filter(Boolean),
     };
@@ -139,15 +163,24 @@
           : null;
       return { rowIndex, name, college, warning };
     });
-    return buildPlan("distribution", rows, headerRow, entries, findSeqColumn(rows, headerRow));
+    return buildPlan("distribution", rows, headerRow, entries, findSeqColumn(rows, headerRow), -1);
   }
 
-  /** 姓名 → { college, ambiguous, labels } from every 分發名單 sheet plan (any number of files). */
+  /**
+   * 姓名 → { college, position, seq, ambiguous, labels } from every 分發名單 sheet
+   * plan (any number of files, in upload order). position is the student's place
+   * across the sorted 分發名單 sheets; seq is their renumbered 序號.
+   */
   function buildCollegeLookup(distributionPlans) {
-    const named = distributionPlans.flatMap((plan) => plan.entries).filter(({ name }) => name);
-    return named.reduce((lookup, { name, college }) => {
+    const named = distributionPlans
+      .flatMap((plan) => plan.entries)
+      .map((entry, position) => ({ ...entry, position }))
+      .filter(({ name }) => name);
+    return named.reduce((lookup, { name, college, position, seq }) => {
       const seen = lookup.get(name);
-      if (!seen) return new Map(lookup).set(name, { college, ambiguous: false, labels: [college.label] });
+      if (!seen) {
+        return new Map(lookup).set(name, { college, position, seq, ambiguous: false, labels: [college.label] });
+      }
       if (seen.labels.includes(college.label)) return lookup;
       return new Map(lookup).set(name, { ...seen, ambiguous: true, labels: [...seen.labels, college.label] });
     }, new Map());
@@ -170,7 +203,14 @@
       return { rowIndex, name, college: unresolved(AMBIGUOUS_LABEL), warning };
     }
     // A college outside 各學院編號 is already warned about on the 分發名單 row.
-    return { rowIndex, name, college: hit.college, warning: null };
+    return { rowIndex, name, college: hit.college, warning: null, position: hit.position, distSeq: hit.seq };
+  }
+
+  /** Reuse the check columns of an already-sorted 造冊; otherwise append after the last column. */
+  function checkColumnOf(rows, headerRow) {
+    const existing = columnOf(rows[headerRow], CHECK_HEADERS[0]);
+    if (existing !== -1) return existing;
+    return rows.reduce((width, row) => Math.max(width, (row || []).length), 0);
   }
 
   function planRosterSheet(rows, lookup) {
@@ -184,18 +224,23 @@
     const entries = named.map(({ rowIndex, name }) =>
       rosterEntry(rowIndex, name, lookup.get(name), name !== "" && countOf(name) > 1),
     );
-    return buildPlan("roster", rows, headerRow, entries, -1);
+    return buildPlan("roster", rows, headerRow, entries, -1, checkColumnOf(rows, headerRow));
   }
 
   /** Plain-row version of what workbook.js does to the real sheet (used by tests). */
   function applyOrder(rows, plan) {
+    const at = plan.checkColumn;
+    const withCheck = (row, values) =>
+      at === -1 ? row : [...row.slice(0, at), ...values, ...row.slice(at + values.length)];
     const moved = plan.order.map((rowIndex, k) => {
       const row = [...rows[rowIndex]];
       if (plan.seqColumn !== -1) row[plan.seqColumn] = plan.seqStart + k;
-      return row;
+      return withCheck(row, plan.checkValues[k] || []);
     });
     const end = plan.firstDataRow + plan.order.length;
-    return [...rows.slice(0, plan.firstDataRow), ...moved, ...rows.slice(end)];
+    const head = rows.slice(0, plan.firstDataRow);
+    const header = withCheck([...head[plan.headerRow]], plan.checkHeaders);
+    return [...head.slice(0, plan.headerRow), header, ...head.slice(plan.headerRow + 1), ...moved, ...rows.slice(end)];
   }
 
   function sortedFileName(fileName) {
