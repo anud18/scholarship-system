@@ -7,6 +7,18 @@ Rules that tests, lint and CI cannot check. Everything checkable is a guard test
 - Write git commit messages in English. User-facing UI text is Traditional Chinese (zh-TW).
 - Local stack: `docker compose -f docker-compose.dev.yml` (never the bare `docker-compose.yml`). Rebuild the DB only with `./scripts/reset_database.sh` (`--dry-run` to preview).
 
+## §1 Errors, not fallbacks
+
+When data retrieval fails, raise. Never return placeholder/mock/default data.
+
+## §2 No backward compatibility
+
+Change code directly; no shims, aliases or deprecation paths.
+
+## §3 Configuration-driven scholarships
+
+Branch on `scholarship_configurations` / config fields, never on a scholarship name or code literal. A new scholarship type is DB rows, not code.
+
 ## §4 Enums
 
 Python ↔ `frontend/lib/enums.ts` and Python ↔ SQLAlchemy storage are guarded. The PostgreSQL type is not, so a new or renamed value also needs an Alembic `ALTER TYPE ... ADD VALUE` migration. Scholarship sub-types (`nstc`, `moe_1w`, …) are config strings in `scholarship_configurations.quotas`, lowercase_underscore, never an enum.

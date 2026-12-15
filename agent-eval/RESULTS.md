@@ -51,6 +51,9 @@ received only through the system prompt could still have influenced it, but that
   T2's migration points easier for all conditions and did not bias the comparison.
 
 ## Decisions (pre-registered rules applied)
+
+**Maintainer override (2026-12-16):** §1, §2 and §3 are **kept** despite R2. The ceiling effect means the eval could not test them, and they are the project's core architecture policy. Revisit them with a harder task. The rest of R2 (§5 and `backend/CLAUDE.md`) is applied.
+
 - **R1 (A vs B, +0.25 < 2):** the step-2 deletions stand. Skills/commands never opened are on-demand ops tools and are
   kept unless they restate code (unchanged).
 - **R2 (B vs C, +0.25 < 2):** delete the B-only text these tasks could exercise: principles §1 errors-not-fallbacks,
