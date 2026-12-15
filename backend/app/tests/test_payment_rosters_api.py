@@ -330,7 +330,7 @@ async def draft_roster_with_item(db) -> PaymentRoster:
 
 
 def _assert_api_response_envelope(body: dict) -> None:
-    """Every 2xx must have these three keys (CLAUDE.md §5 ApiResponse)."""
+    """Every 2xx must have these three keys (ApiResponse convention)."""
     assert "success" in body, f"missing 'success' key: {body!r}"
     assert "message" in body, f"missing 'message' key: {body!r}"
     assert "data" in body, f"missing 'data' key: {body!r}"

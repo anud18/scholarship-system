@@ -1,7 +1,7 @@
 """
 SECURITY-CRITICAL tests for `app.core.path_security`.
 
-CLAUDE.md mandates a triple-validation pattern for every file-handling
+path_security.py mandates a triple-validation pattern for every file-handling
 endpoint:
   1. Check for `..`, `/`, `\\` (path traversal)
   2. Regex allowlist for filename characters

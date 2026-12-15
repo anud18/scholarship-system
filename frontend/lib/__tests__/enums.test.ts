@@ -16,7 +16,7 @@
  * Pinning every enum's value set so any future renumbering surfaces
  * immediately. The test file is intentionally exhaustive — it's the
  * enforcement layer for the 3-way contract (Python ↔ TypeScript ↔
- * PostgreSQL) called out in CLAUDE.md.
+ * PostgreSQL), guarded by backend test_frontend_enum_sync.py.
  *
  * 12 cases covering 26 enums (every string value pinned).
  */

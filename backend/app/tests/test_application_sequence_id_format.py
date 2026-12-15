@@ -1,7 +1,7 @@
 """
 Tests for `ApplicationSequence.get_semester_code` and
 `ApplicationSequence.format_app_id` — the canonical application ID
-formatter documented in CLAUDE.md §6.
+formatter (APP-{year}-{semester}-{seq:05d}).
 
 Every Application row in the system gets its `app_id` from
 `format_app_id`, and downstream systems (notification emails, audit
@@ -25,7 +25,7 @@ from app.models.application_sequence import ApplicationSequence
 
 
 def test_semester_code_first_maps_to_1():
-    """Pin: 'first' → '1'. CLAUDE.md §6 documents this exact mapping."""
+    """Pin: 'first' → '1'. The documented mapping."""
     assert ApplicationSequence.get_semester_code("first") == "1"
 
 
@@ -64,19 +64,19 @@ def test_semester_code_returns_string_not_int():
 
 
 def test_format_app_id_canonical_first_semester():
-    """Pin: APP-113-1-00001 — CLAUDE.md §6 first example.
+    """Pin: APP-113-1-00001 — first documented example.
     Five-digit zero-padded sequence."""
     assert ApplicationSequence.format_app_id(113, "first", 1) == "APP-113-1-00001"
 
 
 def test_format_app_id_second_semester_larger_sequence():
-    """Pin: APP-113-2-00125 — CLAUDE.md §6 second example.
+    """Pin: APP-113-2-00125 — second documented example.
     Confirms five-digit padding maintained for >100 sequence."""
     assert ApplicationSequence.format_app_id(113, "second", 125) == "APP-113-2-00125"
 
 
 def test_format_app_id_yearly():
-    """Pin: APP-114-0-00001 — CLAUDE.md §6 third example."""
+    """Pin: APP-114-0-00001 — third documented example."""
     assert ApplicationSequence.format_app_id(114, "yearly", 1) == "APP-114-0-00001"
 
 

@@ -65,7 +65,7 @@ def test_preauth_request_role_is_string_not_enum():
 
 
 def test_preauth_response_requires_success_message_data():
-    # Pin: matches the ApiResponse envelope shape (CLAUDE.md §5).
+    # Pin: matches the ApiResponse envelope shape (ApiResponse convention).
     with pytest.raises(ValidationError):
         PreAuthorizeUserResponse(success=True, message="ok")  # type: ignore[call-arg]
 

@@ -172,7 +172,7 @@ async def test_result_exposes_only_safe_public_fields(db: AsyncSession):
 
 @pytest.mark.asyncio
 async def test_empty_result_when_no_professors_exist(db: AsyncSession):
-    """Service does not synthesize fallback data per CLAUDE.md §1 — empty input ⇒ empty result."""
+    """Service does not synthesize fallback data (errors, not fallbacks) — empty input ⇒ empty result."""
     # Only non-professor users.
     await _seed_user(db, role=UserRole.student, name="S", nycu_id="s1")
     await _seed_user(db, role=UserRole.college, name="C", nycu_id="c1", dept_code="CS")

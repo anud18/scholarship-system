@@ -9,7 +9,7 @@ Bugs surfaced here would be **data-breach class**:
   has `pii:v1:<base64-of-pii:v1:...>` (double envelope) which fails
   decrypt → student PII is unrecoverable
 - `decrypt_pii` returning fallback / placeholder on tamper instead of
-  raising → InvalidTag attack succeeds silently (CLAUDE.md explicitly
+  raising → InvalidTag attack succeeds silently (the project explicitly
   forbids fallback on retrieval failure)
 - `redact_dict_pii` failing to redact → audit logs preserve plaintext
   PII (defense-in-depth gap)
@@ -158,7 +158,7 @@ def test_decrypt_non_envelope_rejected():
 
 def test_decrypt_tamper_raises_no_fallback():
     """SECURITY-CRITICAL: GCM authentication failure → raises.
-    Per CLAUDE.md 'Never return fallback or mock data when database
+    Per the rule 'Never return fallback or mock data when database
     retrieval fails', a tampered envelope must NOT silently decrypt
     to placeholder. Pin so a refactor introducing a try/except return
     surface here."""

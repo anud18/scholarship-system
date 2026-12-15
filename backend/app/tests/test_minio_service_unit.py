@@ -252,7 +252,7 @@ def test_clone_file_to_application_raises_on_copy_failure(minio_service, monkeyp
         minio_service.clone_file_to_application("user-profiles/1/missing.jpg", application_id="APP-2")
 
     assert exc.value.status_code == 500
-    # CLAUDE.md #1: never write fallback/mock data when the real copy fails.
+    # Never write fallback/mock data when the real copy fails.
     minio_service.client.put_object.assert_not_called()
 
 

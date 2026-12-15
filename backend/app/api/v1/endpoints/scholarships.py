@@ -483,7 +483,7 @@ async def upload_terms_document(
     Returns:
         ApiResponse with uploaded file URL
     """
-    # SECURITY: Comprehensive file validation (CLAUDE.md triple validation)
+    # SECURITY: Comprehensive file validation (path_security.py triple validation)
     allowed_extensions = [".pdf", ".doc", ".docx"]
 
     # Read file content first for size validation

@@ -3066,7 +3066,7 @@ class ApplicationService:
         stub left over from an unfinished migration — issue #218), which
         would 500 in production on SQLAlchemy's unmapped-class check.
         The silent except handler masked it as `{0, 0, 0}` — itself a
-        CLAUDE.md §1 violation.
+        errors-not-fallbacks violation.
 
         - completed_reviews: rows where reviewer_id = professor_id
         - pending_reviews: applications assigned to this professor in

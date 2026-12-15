@@ -98,9 +98,8 @@ def test_application_field_tablename():
 
 def test_application_field_unique_constraint_name():
     # Pin: UniqueConstraint name "uq_application_field_type_name"
-    # is referenced by Alembic migrations. CLAUDE.md §
-    # "Database Constraint Requirements" specifically mentions
-    # this constraint as needing exact-name match.
+    # is referenced by Alembic migrations and seed ON CONFLICT
+    # clauses, which need this exact constraint name.
     constraint_names = [c.name for c in ApplicationField.__table_args__ if hasattr(c, "name")]
     assert "uq_application_field_type_name" in constraint_names
 

@@ -368,7 +368,7 @@ export function AdminScholarshipManagementInterface({
         ? window.localStorage?.getItem("auth_token")
         : null;
 
-      // Use relative path to leverage Next.js API proxy (CLAUDE.md architecture)
+      // Use relative path to leverage Next.js API proxy (proxy architecture)
       const response = await fetch(
         `/api/v1/scholarships/${type}/upload-terms`,
         {

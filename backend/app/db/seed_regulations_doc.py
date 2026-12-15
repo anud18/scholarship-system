@@ -68,7 +68,7 @@ async def seed_regulations_doc(db: AsyncSession, system_user_id: int = 1) -> Non
 
     # A committed, bundled asset that is missing or not a PDF is a packaging
     # defect, not an expected runtime state — fail loudly rather than ship a
-    # wizard with no regulations document (CLAUDE.md §1: never swallow errors).
+    # wizard with no regulations document (never swallow errors).
     if not _ASSET_PATH.exists():
         raise FileNotFoundError(f"Regulations seed asset not found: {_ASSET_PATH}")
 

@@ -16,7 +16,7 @@ Design:
 - In development, when the env var is missing, a deterministic dev key is
   derived from a fixed seed and a startup WARN is logged.
 
-This module performs **no fallback** on decryption failure. Per CLAUDE.md
+This module performs **no fallback** on decryption failure. Per the project rule
 "Never return fallback or mock data when database retrieval fails", a
 ``PIICryptoError`` is raised so callers see the real failure (key rotation
 misconfiguration, tamper, etc.).

@@ -78,7 +78,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Intentional no-op.
 
-    Per CLAUDE.md "no backward compatibility" policy, we don't carry the
+    per the "no backward compatibility" policy, we don't carry the
     decryption surface backwards. Restoring plaintext at downgrade time
     would require the active key plus a one-shot decrypt loop, which would
     also re-expose PII unnecessarily. Operators that truly need to roll

@@ -27,7 +27,7 @@ A regression that mis-orders the aliases, fails to skip empty values,
 or fails the std_cname fallback would silently degrade bank
 verification for scholarship configurations using non-default field
 names — and those scholarships are a real configuration in production
-per CLAUDE.md §3 (configuration-driven, no code changes per type).
+(configuration-driven, no code changes per type).
 
 Wave 2i — ninth test coverage PR; first one in this session targeting
 a non-pure method (reads model attributes but no DB query).

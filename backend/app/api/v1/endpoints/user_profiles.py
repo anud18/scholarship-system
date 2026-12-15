@@ -338,7 +338,7 @@ async def get_bank_document(
        reviewer (professor with student relationship, college, admin,
        super_admin).
     """
-    # SECURITY: Comprehensive filename validation (CLAUDE.md triple validation)
+    # SECURITY: Comprehensive filename validation (path_security.py triple validation)
     validate_filename_strict(filename, allow_unicode=True)
 
     # SECURITY: Verify JWT before any database lookups or filesystem access.

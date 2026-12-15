@@ -47,8 +47,8 @@ def test_user_role_super_admin_uses_underscore_not_dash():
 
 
 def test_user_type_values():
-    """Pin: portal SSO maps users into one of these 2 types. CLAUDE.md
-    §4 documents the exact values."""
+    """Pin: portal SSO maps users into one of these 2 types; the enum
+    convention (§4) pins the exact values."""
     assert UserType.student.value == "student"
     assert UserType.employee.value == "employee"
     assert len(list(UserType)) == 2

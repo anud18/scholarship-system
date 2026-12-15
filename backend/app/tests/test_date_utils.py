@@ -90,7 +90,7 @@ class TestParseDateField:
 
     def test_invalid_string_raises(self) -> None:
         """Truly garbage input must raise ValueError, NOT silently return None
-        — per CLAUDE.md §1 (no fallback data on parse failure)."""
+        — (no fallback data on parse failure)."""
         with pytest.raises(ValueError):
             parse_date_field("this is not a date at all")
 

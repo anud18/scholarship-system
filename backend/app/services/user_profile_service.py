@@ -606,7 +606,7 @@ class UserProfileService:
     async def get_users_with_incomplete_profiles(self) -> List[Dict[str, Any]]:
         """Get users with incomplete profiles for admin dashboard"""
         # Enum members are lowercase to match the PostgreSQL `userrole` enum
-        # (see CLAUDE.md enum consistency rules). The literal "STUDENT" made
+        # (see test_enum_storage_convention.py). The literal "STUDENT" made
         # asyncpg raise InvalidTextRepresentationError, so this endpoint returned
         # 500 unconditionally.
         stmt = select(User, UserProfile).outerjoin(UserProfile).where(User.role == UserRole.student)

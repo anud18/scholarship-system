@@ -26,7 +26,7 @@ KeepInFrame cells, border/width helpers) comes from
 ``app.services.export_table_chassis``.
 
 SCOPE — this layout is deliberately fixed, not configuration-driven. Unlike the
-scholarship RULES (which are DB-driven per project CLAUDE.md §3), these columns
+scholarship RULES (which are DB-driven), these columns
 reproduce one external government form verbatim, so they are owned by 國科會 and
 not by an administrator: making them configurable would let a config edit
 produce a roster 國科會 rejects. The consequence is that this renderer is

@@ -3,7 +3,7 @@ Tests for `ApplicationSequence.format_app_id` and `get_semester_code`.
 
 These are pure static helpers that encode the project-wide application-ID
 contract (`APP-{year}-{semester_code}-{sequence:05d}`) documented in
-CLAUDE.md §6. Pinning the format with explicit assertions prevents silent
+`_generate_app_id`. Pinning the format with explicit assertions prevents silent
 breakage of:
 
 - Downstream search / filter UIs that pattern-match on `APP-{year}-...`
@@ -44,7 +44,7 @@ class TestGetSemesterCode:
         """Any non-canonical value falls back to '0' (yearly).
 
         This is the only documented fallback path; the alternative — raising —
-        would surface as a 500 in app-id generation. Per CLAUDE.md §1
+        would surface as a 500 in app-id generation. Per the errors-not-fallbacks rule
         (no fallback data) this fallback is acceptable because the value is
         derived, not retrieved.
         """
@@ -94,8 +94,8 @@ class TestFormatAppId:
         ],
     )
     def test_format_matrix_matches_docs(self, year: int, semester: str, seq: int, expected: str) -> None:
-        """Matrix that mirrors the examples in CLAUDE.md §6. If anyone changes
-        the format without updating CLAUDE.md, this regression fails first."""
+        """Matrix that mirrors the documented format examples. If anyone changes
+        the format, this regression fails first."""
         assert ApplicationSequence.format_app_id(year, semester, seq) == expected
 
 

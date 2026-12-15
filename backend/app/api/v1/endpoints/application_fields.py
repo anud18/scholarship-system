@@ -333,7 +333,7 @@ async def upload_document_example(
     Returns:
         ApiResponse with uploaded file object name
     """
-    # SECURITY: Comprehensive file validation (CLAUDE.md triple validation)
+    # SECURITY: Comprehensive file validation (path_security.py triple validation)
     # Read file first for size validation
     file_content = await file.read()
     file_size = len(file_content)

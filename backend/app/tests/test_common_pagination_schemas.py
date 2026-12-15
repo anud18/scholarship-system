@@ -5,7 +5,7 @@ This is the OTHER ApiResponse module — `app/schemas/response.py`
 (covered by wave 6a63) defines the OpenAPI-facing generic envelope;
 `common.py` is the older copy used by some endpoints + the
 pagination machinery + error response. Both coexist intentionally
-(per CLAUDE.md §5 the wire shape must auto-detect — they share the
+(per the ApiResponse convention the wire shape must auto-detect — they share the
 `success/message/data` keys).
 
 Three groups of invariants pinned:

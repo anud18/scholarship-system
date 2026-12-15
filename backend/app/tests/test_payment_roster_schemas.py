@@ -60,7 +60,7 @@ def test_base_required_fields():
 
 
 def test_base_student_verification_enabled_defaults_true():
-    # Pin: verification ON by default (CLAUDE.md error-handling: never
+    # Pin: verification ON by default (errors, not fallbacks: never
     # silently trust). A regression flipping this to False would
     # bypass SIS checks on every new roster.
     b = PaymentRosterBase(

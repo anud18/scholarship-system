@@ -1,7 +1,7 @@
 """
 Path Security Utilities
 
-Implements CLAUDE.md triple validation for file path security:
+Implements triple validation for file path security:
 1. Check for path traversal patterns (.., /, \\)
 2. Regex validation for allowed characters
 3. Absolute path resolution and prefix verification
@@ -16,7 +16,7 @@ from fastapi import HTTPException, status
 
 def validate_filename_strict(filename: str, allow_unicode: bool = False) -> None:
     """
-    Strict filename validation following CLAUDE.md standards.
+    Strict filename validation with the triple-validation rules below.
 
     Implements triple validation:
     1. Path traversal pattern check
@@ -53,7 +53,7 @@ def validate_filename_strict(filename: str, allow_unicode: bool = False) -> None
                 detail="檔案名稱包含無效字元 / Filename contains invalid characters",
             )
     else:
-        # Strict ASCII-only validation (CLAUDE.md standard)
+        # Strict ASCII-only validation
         if not re.match(r"^[a-zA-Z0-9_\-\.]+$", filename):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -71,7 +71,7 @@ def validate_path_in_directory(file_path: str, expected_directory: str) -> None:
     """
     Validate that a file path resolves to within an expected directory.
 
-    This is the third layer of CLAUDE.md path security validation.
+    This is the third layer of path security validation.
 
     Args:
         file_path: The full file path to validate
