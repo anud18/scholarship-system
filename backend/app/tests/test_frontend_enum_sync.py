@@ -12,6 +12,8 @@ import pathlib
 import pkgutil
 import re
 
+import pytest
+
 import app.models
 
 ENUMS_TS = pathlib.Path(__file__).resolve().parents[3] / "frontend" / "lib" / "enums.ts"
@@ -19,6 +21,9 @@ ENUMS_TS = pathlib.Path(__file__).resolve().parents[3] / "frontend" / "lib" / "e
 # Known drift on main when this guard landed. Shrink, never grow.
 # EmailStatus.cancelled: TS filter option + initial-schema PG label, no Python member.
 KNOWN_TS_ONLY_VALUES = {"EmailStatus": {"cancelled"}}
+
+# The dev container mounts only backend/; CI checks out the whole repo.
+pytestmark = pytest.mark.skipif(not ENUMS_TS.exists(), reason="frontend/ not mounted (backend-only container)")
 
 
 def _python_enums():

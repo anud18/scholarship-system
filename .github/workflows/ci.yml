@@ -47,6 +47,9 @@ jobs:
               - 'backend/**'
               - '!backend/README.md'
               - '!backend/**/*.md'
+              # Asserted by backend/app/tests/test_frontend_enum_sync.py, so a
+              # frontend-only enum edit still runs the guard that catches drift.
+              - 'frontend/lib/enums.ts'
             frontend:
               - 'frontend/**'
               - '!frontend/README.md'
