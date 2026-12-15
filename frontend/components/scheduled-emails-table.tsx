@@ -43,9 +43,9 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import apiClient from "@/lib/api";
 import {
-  EmailStatus,
-  getEmailStatusLabel,
-  getEmailStatusVariant,
+  ScheduleStatus,
+  getScheduleStatusLabel,
+  getScheduleStatusVariant,
 } from "@/lib/enums";
 
 interface ScheduledEmailsTableProps {
@@ -334,10 +334,10 @@ export function ScheduledEmailsTable({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">全部</SelectItem>
-                  <SelectItem value={EmailStatus.PENDING}>待發送</SelectItem>
-                  <SelectItem value={EmailStatus.SENT}>已發送</SelectItem>
-                  <SelectItem value={EmailStatus.CANCELLED}>已取消</SelectItem>
-                  <SelectItem value={EmailStatus.FAILED}>發送失敗</SelectItem>
+                  <SelectItem value={ScheduleStatus.PENDING}>待發送</SelectItem>
+                  <SelectItem value={ScheduleStatus.SENT}>已發送</SelectItem>
+                  <SelectItem value={ScheduleStatus.CANCELLED}>已取消</SelectItem>
+                  <SelectItem value={ScheduleStatus.FAILED}>發送失敗</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -462,8 +462,8 @@ export function ScheduledEmailsTable({
                         {email.subject}
                       </TableCell>
                       <TableCell>
-                        <Badge variant={getEmailStatusVariant(email.status as EmailStatus)}>
-                          {getEmailStatusLabel(email.status as EmailStatus)}
+                        <Badge variant={getScheduleStatusVariant(email.status as ScheduleStatus)}>
+                          {getScheduleStatusLabel(email.status as ScheduleStatus)}
                         </Badge>
                       </TableCell>
                       <TableCell>
@@ -575,11 +575,11 @@ export function ScheduledEmailsTable({
                                     </Label>
                                     <div>
                                       <Badge
-                                        variant={getEmailStatusVariant(
-                                          selectedEmail.status as EmailStatus
+                                        variant={getScheduleStatusVariant(
+                                          selectedEmail.status as ScheduleStatus
                                         )}
                                       >
-                                        {getEmailStatusLabel(selectedEmail.status as EmailStatus)}
+                                        {getScheduleStatusLabel(selectedEmail.status as ScheduleStatus)}
                                       </Badge>
                                     </div>
                                   </div>
@@ -644,7 +644,7 @@ export function ScheduledEmailsTable({
                                       主旨
                                     </Label>
                                     {currentUserRole === "super_admin" &&
-                                      selectedEmail.status === EmailStatus.PENDING &&
+                                      selectedEmail.status === ScheduleStatus.PENDING &&
                                       !isEditMode && (
                                         <Button
                                           size="sm"
@@ -735,7 +735,7 @@ export function ScheduledEmailsTable({
                       </TableCell>
                       <TableCell>
                         <div className="flex gap-2">
-                          {email.status === EmailStatus.PENDING &&
+                          {email.status === ScheduleStatus.PENDING &&
                             email.requires_approval &&
                             !email.approved_by_user_id &&
                             currentUserRole === "super_admin" && (
@@ -749,7 +749,7 @@ export function ScheduledEmailsTable({
                                 審核通過
                               </Button>
                             )}
-                          {email.status === EmailStatus.PENDING && (
+                          {email.status === ScheduleStatus.PENDING && (
                             <Button
                               size="sm"
                               variant="destructive"
