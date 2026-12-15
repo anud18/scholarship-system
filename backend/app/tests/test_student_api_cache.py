@@ -19,6 +19,7 @@ from app.core import cache as cache_mod
 from app.core.config import settings
 from app.core.exceptions import ServiceUnavailableError
 from app.services import student_api_cache
+from app.services.student_api_cache import basic_key
 from app.services.student_service import StudentService
 from app.tests.test_cache import FakeAsyncRedis
 
@@ -437,3 +438,54 @@ async def test_portal_login_verifies_student_status_live():
 
     assert is_student is True
     sso.student_service.get_student_basic_info.assert_awaited_once_with("314540001", fresh=True, retry_empty=False)
+
+
+# ─── get_cached_records (batch MGET for the 造冊 preview) ───────────
+
+
+@pytest.mark.asyncio
+async def test_get_cached_records_returns_only_hits(fake_redis):
+    await student_api_cache.set_cached_record(basic_key("A1"), {"std_stdcode": "A1"})
+    await student_api_cache.set_cached_record(basic_key("A2"), None)  # confirmed empty answer
+
+    hits = await student_api_cache.get_cached_records([basic_key("A1"), basic_key("A2"), basic_key("A3")])
+
+    assert hits == {basic_key("A1"): {"std_stdcode": "A1"}, basic_key("A2"): None}
+
+
+@pytest.mark.asyncio
+async def test_get_cached_records_treats_corrupt_entry_as_miss(fake_redis):
+    await student_api_cache.set_cached_record(basic_key("A1"), {"std_stdcode": "A1"})
+    fake_redis._store[student_api_cache._redis_key(basic_key("A2"))] = (b"not-an-envelope", None)
+
+    hits = await student_api_cache.get_cached_records([basic_key("A1"), basic_key("A2")])
+
+    assert hits == {basic_key("A1"): {"std_stdcode": "A1"}}
+
+
+@pytest.mark.asyncio
+async def test_get_cached_records_redis_failure_is_all_miss(fake_redis):
+    fake_redis.fail_next = ConnectionError("redis down")
+
+    assert await student_api_cache.get_cached_records([basic_key("A1")]) == {}
+
+
+@pytest.mark.asyncio
+async def test_get_cached_records_disabled_cache_reads_nothing(fake_redis, monkeypatch):
+    await student_api_cache.set_cached_record(basic_key("A1"), {"std_stdcode": "A1"})
+    monkeypatch.setattr(settings, "student_api_cache_enabled", False)
+
+    assert await student_api_cache.get_cached_records([basic_key("A1")]) == {}
+
+
+@pytest.mark.asyncio
+async def test_unexpected_sis_answer_is_none_by_default_but_raises_on_request(fake_redis, service):
+    weird = {"code": "500", "msg": "系統忙碌", "data": None}
+    fake, patcher = sis({("ScholarshipStudent", None, None): [weird]})
+    with patcher:
+        assert await service.get_student_basic_info("314540001") is None
+        with pytest.raises(ServiceUnavailableError):
+            await service.get_student_basic_info("314540001", raise_unexpected=True)
+
+    # An unexpected answer is never cached as "no record"
+    assert (await student_api_cache.get_cached_record(basic_key("314540001")))[0] is False

@@ -3,9 +3,10 @@
 Student verification service for checking student enrollment status
 """
 
+import asyncio
 import logging
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Mapping, Optional
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -15,8 +16,27 @@ from app.core.college_mappings import ORIGINAL_ACADEMY_CODES_KEY, normalize_stud
 from app.core.config import settings
 from app.core.exceptions import StudentVerificationError
 from app.models.payment_roster import STUDENT_VERIFICATION_STATUS_LABELS, StudentVerificationStatus
+from app.services.student_api_cache import basic_key, get_cached_records
+from app.services.student_service import StudentService
 
 logger = logging.getLogger(__name__)
+
+# Concurrent SIS lookups across ALL batch verifications: half the shared SIS pool, so
+# cold previews (even several at once) never starve logins / review pages.
+BATCH_VERIFICATION_CONCURRENCY = 10
+
+_batch_semaphore: Optional[asyncio.Semaphore] = None
+_batch_semaphore_loop: Optional[asyncio.AbstractEventLoop] = None
+
+
+def _get_batch_semaphore() -> asyncio.Semaphore:
+    """The process-wide batch cap; rebuilt per event loop since a Semaphore binds to one."""
+    global _batch_semaphore, _batch_semaphore_loop
+    loop = asyncio.get_running_loop()
+    if _batch_semaphore is None or _batch_semaphore_loop is not loop:
+        _batch_semaphore = asyncio.Semaphore(BATCH_VERIFICATION_CONCURRENCY)
+        _batch_semaphore_loop = loop
+    return _batch_semaphore
 
 
 class StudentVerificationService:
@@ -91,6 +111,46 @@ class StudentVerificationService:
                 "api_response": {"error": str(e)},
             }
 
+    async def verify_students_cached(self, students: Mapping[str, str]) -> Dict[str, Dict[str, Any]]:
+        """Verify many students concurrently from the Redis-cached SIS basic record.
+
+        ``students`` maps 學號 → 姓名; returns 學號 → verification result. Meant for
+        read-only previews: a cached record may be up to the SIS cache TTL old, so
+        roster generation keeps calling the live ``verify_student``. A SIS failure or
+        an unexpected SIS answer is reported as API_ERROR for that student, never guessed;
+        only a confirmed 403/404 is NOT_FOUND.
+        """
+        student_service = StudentService()
+        if not student_service.api_enabled:
+            return {code: self._api_error_result("學籍 API 未啟用，無法驗證學籍") for code in students}
+
+        codes = list(students)
+        # One MGET for every student; only the misses go to SIS (and refill the cache).
+        cached = await get_cached_records([basic_key(code) for code in codes])
+        semaphore = _get_batch_semaphore()
+
+        async def verify_one(student_code: str, student_name: str) -> Dict[str, Any]:
+            key = basic_key(student_code)
+            if key in cached:
+                record = normalize_student_academy(cached[key])
+            else:
+                try:
+                    async with semaphore:
+                        record = await student_service.get_student_basic_info(
+                            student_code, fresh=True, raise_unexpected=True
+                        )
+                except Exception as e:
+                    logger.warning("SIS verification failed for %s", student_code, exc_info=True)
+                    return self._api_error_result(f"驗證過程發生錯誤: {str(e)}")
+            if record is None:
+                return self._not_found_result({"source": "sis-cache"})
+            result = self._result_from_sis_record(record, student_code, student_name, source="sis-cache")
+            info = {k: v for k, v in result["student_info"].items() if k != ORIGINAL_ACADEMY_CODES_KEY}
+            return {**result, "student_info": info}
+
+        results = await asyncio.gather(*(verify_one(code, students[code]) for code in codes))
+        return dict(zip(codes, results))
+
     # SIS mock std_studingstatus → 驗證狀態對照（#1141）
     # 1 在學 / 2 應畢 / 3 延畢 → 通過；4 休學；5-6 退學；11 畢業
     _SIS_STATUS_MAP = {
@@ -151,15 +211,33 @@ class StudentVerificationService:
         code = payload.get("code")
         data = payload.get("data") or []
         if code not in (200, "200") or not data:
-            return {
-                "status": StudentVerificationStatus.NOT_FOUND,
-                "message": self._STATUS_MESSAGES[StudentVerificationStatus.NOT_FOUND],
-                "student_info": {},
-                "verified_at": datetime.now(),
-                "api_response": {"mock": True, "source": "mock-student-api", "code": code},
-            }
+            return self._not_found_result({"mock": True, "source": "mock-student-api", "code": code})
 
-        record = data[0]
+        return self._result_from_sis_record(data[0], student_id_number, student_name, source="mock-student-api")
+
+    def _not_found_result(self, api_response: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "status": StudentVerificationStatus.NOT_FOUND,
+            "message": self._STATUS_MESSAGES[StudentVerificationStatus.NOT_FOUND],
+            "student_info": {},
+            "verified_at": datetime.now(),
+            "api_response": api_response,
+        }
+
+    @staticmethod
+    def _api_error_result(message: str) -> Dict[str, Any]:
+        return {
+            "status": StudentVerificationStatus.API_ERROR,
+            "message": message,
+            "student_info": {},
+            "verified_at": datetime.now(),
+            "api_response": {"error": message},
+        }
+
+    def _result_from_sis_record(
+        self, record: Dict[str, Any], student_id_number: str, student_name: str, source: str
+    ) -> Dict[str, Any]:
+        """Map one SIS ScholarshipStudent record (std_studingstatus / mgd_title) to a verification result."""
         raw_status = record.get("std_studingstatus")
         title = str(record.get("mgd_title") or "")
 
@@ -197,7 +275,7 @@ class StudentVerificationService:
             "verified_at": datetime.now(),
             "api_response": {
                 "mock": True,
-                "source": "mock-student-api",
+                "source": source,
                 "std_studingstatus": raw_status,
                 "mgd_title": title,
             },

@@ -41,6 +41,12 @@ class FakeAsyncRedis:
             return None
         return self._store[key][0]
 
+    async def mget(self, keys):
+        if self.fail_next:
+            exc, self.fail_next = self.fail_next, None
+            raise exc
+        return [None if self._expired(key) else self._store[key][0] for key in keys]
+
     async def set(self, key: bytes, value: bytes, ex: Optional[int] = None, nx: bool = False, **_):
         if self.fail_next:
             exc, self.fail_next = self.fail_next, None

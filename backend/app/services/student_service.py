@@ -80,7 +80,7 @@ class StudentService:
             self.api_enabled = False
 
     async def get_student_basic_info(
-        self, student_code: str, fresh: bool = False, retry_empty: bool = True
+        self, student_code: str, fresh: bool = False, retry_empty: bool = True, raise_unexpected: bool = False
     ) -> Optional[Dict[str, Any]]:
         """
         Get student basic information from external API
@@ -90,6 +90,9 @@ class StudentService:
             fresh: Skip the cache read (the live answer still refreshes the cache)
             retry_empty: Re-ask an empty answer before accepting it. Login turns this
                 off: staff are always empty, so retries would only slow their login.
+            raise_unexpected: Raise ``ServiceUnavailableError`` for a SIS answer that is
+                neither a record nor 403/404, instead of returning None, so callers can
+                tell "no such student" from "SIS answered nonsense".
 
         Returns:
             Student data dictionary or None if not found
@@ -105,7 +108,9 @@ class StudentService:
                 fresh=fresh,
                 retry_empty=retry_empty,
             )
-        except _UnexpectedSISAnswer:
+        except _UnexpectedSISAnswer as exc:
+            if raise_unexpected:
+                raise ServiceUnavailableError(f"Student API returned an unexpected answer ({exc})") from exc
             return None
         # Retired academy codes (電資學院 Y) are remapped at the SIS boundary
         return normalize_student_academy(record)

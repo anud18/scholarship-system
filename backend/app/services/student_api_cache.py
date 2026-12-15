@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 from app.core.cache import KEY_PREFIX, get_cache, invalidate
 from app.core.config import settings
@@ -53,8 +53,7 @@ async def get_cached_record(key: str) -> Tuple[bool, Optional[Dict[str, Any]]]:
         return False, None
 
     try:
-        payload = json.loads(decrypt_pii(blob.decode("utf-8")))
-        return True, payload["d"]
+        return True, _decode(blob)
     except Exception:  # noqa: BLE001
         # Corrupt entry or rotated-out key: drop it and refetch
         logger.warning("SIS cache entry %s unreadable; refetching", key, exc_info=True)
@@ -63,6 +62,36 @@ async def get_cached_record(key: str) -> Tuple[bool, Optional[Dict[str, Any]]]:
         except Exception:  # noqa: BLE001
             logger.warning("SIS cache DEL failed for %s", key, exc_info=True)
         return False, None
+
+
+async def get_cached_records(keys: Sequence[str]) -> Dict[str, Optional[Dict[str, Any]]]:
+    """Batch ``get_cached_record`` in one MGET round trip; returns only the hits.
+
+    A key mapped to ``None`` is a cached empty answer. An unreadable entry counts
+    as a miss: the caller's live fetch overwrites it.
+    """
+    if not settings.student_api_cache_enabled or not keys:
+        return {}
+
+    try:
+        blobs = await get_cache().mget([_redis_key(key) for key in keys])
+    except Exception:  # noqa: BLE001
+        logger.warning("SIS cache MGET failed for %d keys; falling through to the API", len(keys), exc_info=True)
+        return {}
+
+    hits: Dict[str, Optional[Dict[str, Any]]] = {}
+    for key, blob in zip(keys, blobs):
+        if blob is None:
+            continue
+        try:
+            hits[key] = _decode(blob)
+        except Exception:  # noqa: BLE001
+            logger.warning("SIS cache entry %s unreadable; refetching", key, exc_info=True)
+    return hits
+
+
+def _decode(blob: bytes) -> Optional[Dict[str, Any]]:
+    return json.loads(decrypt_pii(blob.decode("utf-8")))["d"]
 
 
 async def set_cached_record(key: str, record: Optional[Dict[str, Any]]) -> None:

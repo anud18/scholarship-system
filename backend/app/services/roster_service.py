@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional
 
 from sqlalchemy import and_, case as sa_case, func, or_
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.exceptions import (
     ConflictError,
@@ -92,6 +92,9 @@ class RosterService:
     def __init__(self, db: Session):
         self.db = db
         self.student_verification_service = StudentVerificationService()
+        # Rules are identical for every student sharing (type, year, semester, sub_type);
+        # a service instance lives for one request/job, so memoize per instance.
+        self._rules_cache: Dict[tuple, List[ScholarshipRule]] = {}
 
     # ------------------------------------------------------------------
     # 重建造冊明細時必須跨重建保留的人為狀態
@@ -721,12 +724,16 @@ class RosterService:
         # 容錯處理：如果 scholarship_configuration_id 為 NULL，則比對 scholarship_type_id
         # Eager-load the to-one relationships that _create_roster_item / verification
         # loops read per row (student, scholarship_configuration → scholarship_type),
-        # otherwise each roster row triggers extra lazy round-trips (N+1).
+        # otherwise each roster row triggers extra lazy round-trips (N+1). Every row
+        # shares the same config, so selectinload fetches it once instead of joining
+        # its (JSON-heavy) columns onto every application row.
         query = (
             self.db.query(Application)
             .options(
                 joinedload(Application.student),
-                joinedload(Application.scholarship_configuration).joinedload(ScholarshipConfiguration.scholarship_type),
+                selectinload(Application.scholarship_configuration).selectinload(
+                    ScholarshipConfiguration.scholarship_type
+                ),
             )
             .filter(
                 and_(
@@ -1253,6 +1260,10 @@ class RosterService:
                 # month is not a number, leave semester as None
                 logger.debug(f"Period label '{period_label}' does not contain numeric month, semester remains None")
 
+        cache_key = (scholarship_type_id, academic_year, semester, sub_type)
+        if cache_key in self._rules_cache:
+            return self._rules_cache[cache_key]
+
         query = (
             self.db.query(ScholarshipRule)
             .filter(
@@ -1270,7 +1281,9 @@ class RosterService:
             .order_by(ScholarshipRule.priority.desc(), ScholarshipRule.id)
         )
 
-        return query.all()
+        rules = query.all()
+        self._rules_cache = {**self._rules_cache, cache_key: rules}
+        return rules
 
     def _evaluate_scholarship_rule(
         self, rule: ScholarshipRule, student, application: Application, fresh_api_data: Optional[Dict[str, Any]] = None
