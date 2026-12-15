@@ -10,6 +10,7 @@ from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, selectinload
@@ -29,7 +30,6 @@ from app.models.payment_roster import (
     RosterStatus,
     RosterTriggerType,
     StudentVerificationStatus,
-    verification_status_label,
 )
 from app.models.user import User, UserRole
 from app.schemas.response import ApiResponse
@@ -56,6 +56,7 @@ from app.services.college_award_stats_service import award_record, build_award_s
 from app.services.department_names import load_department_names
 from app.services.excel_export_service import ExcelExportService
 from app.services.roster_regeneration_service import RosterRegenerationService
+from app.services.roster_preview_service import build_preview_students, load_allocation_map, students_to_verify
 from app.services.roster_service import RosterService
 from app.services.student_verification_service import StudentVerificationService
 from app.utils.academic_period import get_roster_period_dates
@@ -63,11 +64,8 @@ from app.utils.application_helpers import (
     get_academy_code_from_data,
     get_academy_name_from_data,
     get_department_name_from_data,
-    get_term_count_from_data,
 )
-from app.utils.bank_account_fields import BANK_ACCOUNT_FIELD_LOOKUP
 from app.utils.export_download import xlsx_attachment_response
-from app.utils.pii_masking import mask_id_number
 
 logger = logging.getLogger(__name__)
 
@@ -602,267 +600,62 @@ async def preview_roster_students(
     db = SessionLocal()
 
     try:
-        from app.models.application import Application
-        from app.models.college_review import CollegeRanking
         from app.models.enums import QuotaManagementMode
         from app.models.scholarship import ScholarshipConfiguration
 
-        # Initialize services
         roster_service = RosterService(db)
-        verification_service = StudentVerificationService()
 
-        # Helper function to extract bank account
-        def extract_bank_account(application: Application) -> tuple[str, Optional[str]]:
-            """Extract bank account from submitted_form_data. Returns (account, field_name)."""
-            form_data = application.submitted_form_data or {}
-            form_fields = form_data.get("fields", {})
-
-            for field_name in BANK_ACCOUNT_FIELD_LOOKUP:
-                # Check nested structure (schema-compliant)
-                if field_name in form_fields and form_fields[field_name].get("value"):
-                    return str(form_fields[field_name]["value"]), field_name
-                # Check flat structure (backward compatibility)
-                elif field_name in form_data and form_data.get(field_name):
-                    return str(form_data[field_name]), field_name
-
-            return "", None
-
-        # Get scholarship configuration (sync query)
-        config = db.query(ScholarshipConfiguration).filter(ScholarshipConfiguration.id == config_id).first()
+        # Get scholarship configuration (sync query, off the event loop)
+        config = await run_in_threadpool(
+            lambda: db.query(ScholarshipConfiguration).filter(ScholarshipConfiguration.id == config_id).first()
+        )
         if not config:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="找不到獎學金配置")
 
         # Use config values if not provided
         if academic_year is None:
             academic_year = config.academic_year
-            logger.info(f"Using academic_year from config: {academic_year}")
-
         if period_label is None:
-            # Generate default period label based on semester
-            if config.semester:
-                period_label = f"{academic_year}-{config.semester}"
-            else:
-                period_label = f"{academic_year}-annual"
-            logger.info(f"Generated default period_label: {period_label}")
+            period_label = f"{academic_year}-{config.semester}" if config.semester else f"{academic_year}-annual"
 
-        # Check if has matrix distribution
         has_matrix_distribution = config.quota_management_mode == QuotaManagementMode.matrix_based
 
         # NOTE: 不在此處自挑單一排名。ranking_id 為 None 時交由
         # roster_service._get_eligible_applications 聚合「所有」已執行分發的排名
         # （= 全院），與 generate_roster 走同一條路 → 預覽與產生保證一致。
         # 明確指定 ranking_id 時則只預覽該排名。
-
-        # Get eligible applications using RosterService
         logger.info(
             f"Getting eligible applications for config {config_id}, "
             f"ranking_id={ranking_id}, academic_year={academic_year}, period={period_label}"
         )
-        applications = roster_service._get_eligible_applications(
-            scholarship_configuration_id=config_id,
-            period_label=period_label,
-            academic_year=academic_year,
-            ranking_id=ranking_id,
+        applications = await run_in_threadpool(
+            lambda: roster_service._get_eligible_applications(
+                scholarship_configuration_id=config_id,
+                period_label=period_label,
+                academic_year=academic_year,
+                ranking_id=ranking_id,
+            )
         )
         logger.info(f"Found {len(applications)} eligible applications")
 
-        # 查詢分發資訊：從同學年度排名中取得各 application 的分配結果
-        from app.models.college_review import CollegeRankingItem
+        allocation_map = await run_in_threadpool(load_allocation_map, db, [a.id for a in applications], academic_year)
 
-        app_ids = [a.id for a in applications]
-        allocation_map: dict = {}
-        if app_ids:
-            alloc_items = (
-                db.query(CollegeRankingItem)
-                .join(CollegeRanking, CollegeRankingItem.ranking_id == CollegeRanking.id)
-                .filter(
-                    and_(
-                        CollegeRankingItem.application_id.in_(app_ids),
-                        CollegeRankingItem.is_allocated.is_(True),
-                        CollegeRanking.academic_year == academic_year,
-                    )
-                )
-                .all()
-            )
-            # Resolve the display year per allocation: the CONSUMED config's
-            # academic_year (borrowing prior-year shared quota shows that year).
-            # allocation_config_id NULL ⇒ own requesting config ⇒ this year.
-            consumed_ids = {ri.allocation_config_id for ri in alloc_items if ri.allocation_config_id is not None}
-            consumed_year_by_id: dict = {}
-            if consumed_ids:
-                for cid, cyear in (
-                    db.query(ScholarshipConfiguration.id, ScholarshipConfiguration.academic_year)
-                    .filter(ScholarshipConfiguration.id.in_(consumed_ids))
-                    .all()
-                ):
-                    consumed_year_by_id[cid] = cyear
-            for ri in alloc_items:
-                allocation_map[ri.application_id] = {
-                    "allocated_sub_type": ri.allocated_sub_type,
-                    "allocation_config_id": ri.allocation_config_id,
-                    "allocation_year": (
-                        consumed_year_by_id.get(ri.allocation_config_id)
-                        if ri.allocation_config_id is not None
-                        else academic_year
-                    ),
-                }
+        # 學籍驗證：all students concurrently from the Redis SIS cache (was one
+        # sequential live SIS call per student — 7-27s for ~340 students).
+        verifications = None
+        if student_verification_enabled:
+            verifications = await StudentVerificationService().verify_students_cached(students_to_verify(applications))
 
-        # Initialize summary statistics
-        students = []
-        summary = {
-            "total_students": 0,
-            "included_count": 0,
-            "excluded_count": 0,
-            "exclusion_breakdown": {
-                "missing_data": 0,
-                "verification_failed": 0,
-                "rules_failed": 0,
-            },
-            # 缺少銀行帳戶不排除造冊，僅提醒補件（撥款前仍會擋）
-            "missing_bank_account_count": 0,
-            "total_amount": 0.0,
-            "verification_stats": {
-                "verified": 0,
-                "api_errors": 0,
-                "not_verified": 0,
-            },
-            "by_college": {},
-        }
-
-        # Validate each application
-        for application in applications:
-            student_data = application.student_data or {}
-            student_id_number = student_data.get("std_stdcode")
-            student_name = student_data.get("std_cname")
-            college = student_data.get("std_academyno", "Unknown")
-
-            # Initialize student info with basic data
-            student_info = {
-                "application_id": application.id,
-                "student_name": student_name or "",
-                "student_id": student_id_number or "",
-                # 身分證字號 masked at the response boundary — only the display
-                # is needed here, so the full national ID never leaves the server.
-                "student_id_number": mask_id_number(student_data.get("std_pid", "")),
-                "email": student_data.get("com_email", ""),
-                "college": college,
-                "department": student_data.get("std_depno", ""),
-                "term_count": get_term_count_from_data(student_data) or "",
-                "sub_type": application.sub_scholarship_type,
-                "amount": float(application.amount or config.amount or 0),
-                "rank_position": None,
-                "backup_info": [],
-                "allocated_sub_type": allocation_map.get(application.id, {}).get("allocated_sub_type"),
-                "allocation_config_id": allocation_map.get(application.id, {}).get("allocation_config_id"),
-                "allocation_year": allocation_map.get(application.id, {}).get("allocation_year"),
-                # Validation fields
-                "is_included": False,
-                "exclusion_reason": None,
-                "verification_status": "not_verified",
-                "verification_message": None,
-                "has_fresh_data": False,
-                "is_eligible": True,
-                "failed_rules": [],
-                "warning_rules": [],
-                "has_bank_account": False,
-                "bank_account_field": None,
-            }
-
-            summary["total_students"] += 1
-
-            # Validation Step 1: Check basic student data
-            if not student_id_number or not student_name:
-                student_info["is_included"] = False
-                student_info["exclusion_reason"] = "缺少學生基本資料（學號或姓名）"
-                summary["excluded_count"] += 1
-                summary["exclusion_breakdown"]["missing_data"] += 1
-                students.append(student_info)
-                continue
-
-            # Validation Step 2: Student verification API (if enabled)
-            verification_status = StudentVerificationStatus.VERIFIED
-            fresh_student_data = None
-
-            if student_verification_enabled:
-                try:
-                    verification_result = verification_service.verify_student(student_id_number, student_name)
-                    verification_status = verification_result.get("status", StudentVerificationStatus.VERIFIED)
-                    student_info["verification_status"] = verification_status.value
-                    student_info["verification_message"] = verification_result.get("message")
-
-                    if verification_status == StudentVerificationStatus.API_ERROR:
-                        summary["verification_stats"]["api_errors"] += 1
-                    else:
-                        summary["verification_stats"]["verified"] += 1
-                        fresh_student_data = verification_result.get("student_info", {})
-                        student_info["has_fresh_data"] = bool(fresh_student_data)
-
-                except Exception as e:
-                    logger.warning(f"Verification failed for student {student_id_number}", exc_info=True)
-                    student_info["verification_status"] = "error"
-                    student_info["verification_message"] = str(e)
-                    summary["verification_stats"]["api_errors"] += 1
-            else:
-                summary["verification_stats"]["not_verified"] += 1
-
-            # Validation Step 3: Eligibility rules validation
-            try:
-                eligibility_result = roster_service._validate_student_eligibility(
-                    application, academic_year, period_label, fresh_api_data=fresh_student_data
-                )
-                student_info["is_eligible"] = eligibility_result.get("is_eligible", True)
-                student_info["failed_rules"] = eligibility_result.get("failed_rules", [])
-                student_info["warning_rules"] = eligibility_result.get("warning_rules", [])
-            except Exception:
-                logger.warning(f"Eligibility validation failed for application {application.id}", exc_info=True)
-                student_info["is_eligible"] = True  # Don't exclude on validation error
-
-            # Validation Step 4: Bank account check（僅提醒，不影響納入與否）
-            bank_account, field_name = extract_bank_account(application)
-            student_info["has_bank_account"] = bool(bank_account)
-            student_info["bank_account_field"] = field_name
-
-            # Validation Step 5: Final inclusion decision
-            is_included = True
-            exclusion_reason = None
-
-            # Check verification status
-            if verification_status != StudentVerificationStatus.VERIFIED:
-                is_included = False
-                exclusion_reason = f"學籍驗證未通過：{verification_status_label(verification_status)}"
-                summary["exclusion_breakdown"]["verification_failed"] += 1
-
-            # Check eligibility rules
-            elif not student_info["is_eligible"]:
-                is_included = False
-                failed_rules = student_info["failed_rules"]
-                exclusion_reason = f"不符合獎學金規則: {'; '.join(failed_rules)}"
-                summary["exclusion_breakdown"]["rules_failed"] += 1
-
-            student_info["is_included"] = is_included
-            student_info["exclusion_reason"] = exclusion_reason
-
-            # 只統計「仍列入造冊」但缺帳戶的學生 — 這個數字驅動前端的補件提醒，
-            # 被其他原因排除者不需補件，不應計入
-            if is_included and not bank_account:
-                summary["missing_bank_account_count"] += 1
-
-            if is_included:
-                summary["included_count"] += 1
-                summary["total_amount"] += student_info["amount"]
-
-                # Update college statistics
-                if college not in summary["by_college"]:
-                    summary["by_college"][college] = {"included": 0, "excluded": 0, "total_amount": 0.0}
-                summary["by_college"][college]["included"] += 1
-                summary["by_college"][college]["total_amount"] += student_info["amount"]
-            else:
-                summary["excluded_count"] += 1
-                if college not in summary["by_college"]:
-                    summary["by_college"][college] = {"included": 0, "excluded": 0, "total_amount": 0.0}
-                summary["by_college"][college]["excluded"] += 1
-
-            students.append(student_info)
+        students, summary = await run_in_threadpool(
+            build_preview_students,
+            roster_service,
+            config,
+            applications,
+            allocation_map,
+            verifications,
+            academic_year,
+            period_label,
+        )
 
         logger.info(
             f"Preview complete: {summary['included_count']} included, "
