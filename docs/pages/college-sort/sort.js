@@ -30,6 +30,7 @@
   const NAME_HEADER = "姓名";
   const COLLEGE_HEADER = "學院";
   const ROSTER_ID_HEADER = "身分證字號";
+  const STUDENT_ID_HEADER = "學號";
   const SEQ_HEADER = "序號";
   const NOT_FOUND_LABEL = "（分發名單查無此人）";
   const AMBIGUOUS_LABEL = "（分發名單中學院不唯一）";
@@ -129,7 +130,12 @@
       headerRow,
       firstDataRow,
       order: sorted.map((entry) => entry.rowIndex),
-      entries: sorted.map(({ name, college }, k) => ({ name, college, seq: seqColumn === -1 ? null : seqStart + k })),
+      entries: sorted.map(({ name, college, studentId }, k) => ({
+        name,
+        college,
+        studentId: studentId || null,
+        seq: seqColumn === -1 ? null : seqStart + k,
+      })),
       seqColumn,
       seqStart,
       checkColumn,
@@ -151,36 +157,45 @@
     const header = rows[headerRow];
     const nameCol = columnOf(header, NAME_HEADER);
     const collegeCol = columnOf(header, COLLEGE_HEADER);
+    const idCol = columnOf(header, STUDENT_ID_HEADER);
     const entries = dataRowIndexes(rows, headerRow, nameCol).map((rowIndex) => {
       const row = rows[rowIndex] || [];
       const name = compact(row[nameCol]);
+      const studentId = idCol === -1 ? null : compact(row[idCol]) || null;
       const college = resolveCollege(row[collegeCol]);
       const warning =
         college.index === -1
           ? `第 ${rowIndex + 1} 列「${name || "（無姓名）"}」的學院「${college.label}」不在各學院編號表中，排在最後。`
           : null;
-      return { rowIndex, name, college, warning };
+      return { rowIndex, name, college, studentId, warning };
     });
     return buildPlan("distribution", rows, headerRow, entries, findSeqColumn(rows, headerRow), -1);
   }
 
   /**
-   * 姓名 → { college, position, seq, ambiguous, labels } from every 分發名單 sheet
-   * plan (any number of files, in upload order). position is the student's place
-   * across the sorted 分發名單 sheets; seq is their renumbered 序號.
+   * 姓名 → { college, position, seq, studentId, ambiguous, namesake, labels } from
+   * every 分發名單 sheet plan (any number of files, in upload order). position is
+   * the student's place across the sorted 分發名單 sheets; seq is their renumbered
+   * 序號. ambiguous: the name appears under more than one college. namesake: it
+   * appears twice in one college and no matching 學號 shows it is the same student,
+   * so position/seq cannot be attributed (the 造冊 has no 學號 to tell them apart).
    */
   function buildCollegeLookup(distributionPlans) {
     const named = distributionPlans
       .flatMap((plan) => plan.entries)
       .map((entry, position) => ({ ...entry, position }))
       .filter(({ name }) => name);
-    return named.reduce((lookup, { name, college, position, seq }) => {
+    return named.reduce((lookup, { name, college, position, seq, studentId }) => {
       const seen = lookup.get(name);
       if (!seen) {
-        return new Map(lookup).set(name, { college, position, seq, ambiguous: false, labels: [college.label] });
+        const first = { college, position, seq, studentId, ambiguous: false, namesake: false, labels: [college.label] };
+        return new Map(lookup).set(name, first);
       }
-      if (seen.labels.includes(college.label)) return lookup;
-      return new Map(lookup).set(name, { ...seen, ambiguous: true, labels: [...seen.labels, college.label] });
+      if (!seen.labels.includes(college.label)) {
+        return new Map(lookup).set(name, { ...seen, ambiguous: true, labels: [...seen.labels, college.label] });
+      }
+      const sameStudent = studentId != null && studentId === seen.studentId;
+      return sameStudent ? lookup : new Map(lookup).set(name, { ...seen, namesake: true });
     }, new Map());
   }
 
@@ -199,6 +214,12 @@
       // Two roster rows with one 姓名 may be two different students: never guess.
       const warning = `${where}在此工作表出現不只一次，無法以姓名確認學院，排在最後。`;
       return { rowIndex, name, college: unresolved(AMBIGUOUS_LABEL), warning };
+    }
+    if (hit.namesake) {
+      // The college is certain, but which namesake's 分發名單 place is not: keep the
+      // row in its college, after the matched rows, with no 分發名單序號.
+      const warning = `${where}在分發名單同一學院有同名者，無法確認分發名單序號，排在該學院最後。`;
+      return { rowIndex, name, college: hit.college, warning };
     }
     // A college outside 各學院編號 is already warned about on the 分發名單 row.
     return { rowIndex, name, college: hit.college, warning: null, position: hit.position, distSeq: hit.seq };

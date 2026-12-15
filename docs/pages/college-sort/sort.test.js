@@ -128,6 +128,38 @@ test("roster sheets get 排序學院編號 / 排序學院 / 分發名單序號 c
   ]);
 });
 
+test("same-college namesakes in the 分發名單 keep the college but never borrow the other student's 序號", () => {
+  // Two different students named 王甲 in 醫學院 (S01 at 序號 13, S09 at 序號 15); the 造冊 has one.
+  const withNamesake = [...DISTRIBUTION, [16, "醫學院", "己所", "王甲", "S09"]];
+  const lookup = CS.buildCollegeLookup([CS.planDistributionSheet(withNamesake)]);
+  const plan = CS.planRosterSheet(ROSTER, lookup);
+  const sorted = CS.applyOrder(ROSTER, plan);
+  assert.deepEqual(sorted.slice(1).map((r) => [r[1].trim(), ...r.slice(4)]), [
+    ["王 乙", 1, "人文藝術與社會學院", 11],
+    ["王丙", 16, "醫學院", 14],
+    ["王甲", 16, "醫學院", null],
+    ["王丁", null, "外太空學院", 16],
+    ["陳無", null, "（分發名單查無此人）", null],
+  ]);
+  assert.match(plan.warnings.join("\n"), /王甲.*同名/);
+});
+
+test("one student listed in two 分發名單 sheets (same 學號) is not treated as a namesake", () => {
+  const second = [["序號", "學院", "姓名", "學號"], [1, "醫學院", "王甲", "S01"]];
+  const lookup = CS.buildCollegeLookup([CS.planDistributionSheet(DISTRIBUTION), CS.planDistributionSheet(second)]);
+  const plan = CS.planRosterSheet(ROSTER, lookup);
+  assert.equal(plan.warnings.some((w) => /王甲/.test(w)), false);
+  const sorted = CS.applyOrder(ROSTER, plan);
+  assert.deepEqual(sorted.find((r) => r[1] === "王甲").slice(4), [16, "醫學院", 13]);
+});
+
+test("a same-college namesake without a 學號 to tell them apart is also treated as a namesake", () => {
+  const noIds = [["序號", "學院", "姓名"], [1, "醫學院", "王甲"]];
+  const lookup = CS.buildCollegeLookup([CS.planDistributionSheet(DISTRIBUTION), CS.planDistributionSheet(noIds)]);
+  const plan = CS.planRosterSheet(ROSTER, lookup);
+  assert.match(plan.warnings.join("\n"), /王甲.*同名/);
+});
+
 test("a re-uploaded sorted 造冊 is still a roster and its check columns are overwritten, not duplicated", () => {
   const lookup = CS.buildCollegeLookup([CS.planDistributionSheet(DISTRIBUTION)]);
   const once = CS.applyOrder(ROSTER, CS.planRosterSheet(ROSTER, lookup));
