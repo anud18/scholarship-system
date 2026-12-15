@@ -2,7 +2,7 @@
 
 > **Note:** This document describes the timeline framework only. For the complete
 > end-to-end design including challenge applications, slot release, and waitlist
-> fill-in, see `docs/superpowers/specs/2026-05-13-renewal-application-design.md`.
+> fill-in, see PR #278 (renewal-application design).
 
 ## 概述
 

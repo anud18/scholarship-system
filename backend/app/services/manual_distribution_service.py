@@ -2596,7 +2596,7 @@ class ManualDistributionService:
 
     # ------------------------------------------------------------------ #
     # Phase 6 — General distribution with challenge release + fill-in
-    # See docs/superpowers/specs/2026-05-13-renewal-application-design.md
+    # See the renewal-application design in PR #278
     # Section 9 (一般階段分發演算法).
     # ------------------------------------------------------------------ #
 

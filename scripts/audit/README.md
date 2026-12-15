@@ -1,7 +1,7 @@
 # Audit Probe Scripts
 
 Read-only probes for the monitoring stack audit (Phase 1 of
-`docs/superpowers/specs/2026-05-06-monitoring-stack-fix-design.md`).
+the monitoring-stack-fix design, now in git history).
 
 ## Prerequisites
 - VPN tunnel `peer2` up (`wg-quick up peer2`)

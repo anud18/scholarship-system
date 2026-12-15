@@ -94,7 +94,7 @@ export function DistributionSummaryDialog({
     try {
       // Statically imported: this module is already in the initial chunk via
       // resolveCollegeName above, so a dynamic import would split nothing. The
-      // lazy-import rule in frontend/CLAUDE.md targets heavy libs (xlsx,
+      // lazy-import lint rule (.eslintrc.json) targets heavy libs (xlsx,
       // react-pdf); rendering happens server-side here.
       const params = { scholarshipTypeId, academicYear, semester };
       const result = await EXPORTERS[format](params);

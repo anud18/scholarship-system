@@ -12,6 +12,8 @@ Python and frontend would cause:
 
 This test pins every value-string in the 7 shared enums so any rename
 surfaces immediately rather than silently breaking a downstream consumer.
+When a count fails because you ADDED a value: confirm frontend switches and admin
+filters handle it, then bump the count. Do not delete the pin.
 
 7 enums (10 cases). Pure, no DB.
 """
