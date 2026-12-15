@@ -13,7 +13,7 @@
 錯誤處理原則：
 - API 呼叫失敗時直接拋出錯誤
 - 不提供 fallback 或 mock 資料
-- 符合 CLAUDE.md 錯誤處理標準
+- 符合錯誤處理標準（錯誤不得以假資料替代）
 """
 
 import logging

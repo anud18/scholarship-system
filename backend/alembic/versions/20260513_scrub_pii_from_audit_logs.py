@@ -20,7 +20,7 @@ Design choices (mirrors ``20260512_encrypt_std_pid``):
   dicts and lists in-place.
 - **Lazy import** of ``redact_dict_pii`` inside ``upgrade()`` so
   ``alembic show`` works without the env / key material being loaded.
-- **No-op downgrade**: per CLAUDE.md "no backward compatibility" policy
+- **No-op downgrade**: per the "no backward compatibility" policy
   and to match PR #202's pattern — we cannot un-redact ``[REDACTED]`` back
   into the original ``std_pid``.
 
@@ -195,7 +195,7 @@ def downgrade() -> None:
 
     Mirrors ``20260512_encrypt_std_pid``'s no-op downgrade. Redaction is
     lossy by design — the original ``std_pid`` plaintext was destroyed on
-    purpose and there is no inverse. Per CLAUDE.md's "no backward
+    purpose and there is no inverse. Per the "no backward
     compatibility" policy we do not synthesize fallback data here.
     """
     pass

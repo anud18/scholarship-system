@@ -135,7 +135,7 @@ def test_user_profile_update_preferred_language_max_10():
 
 def test_create_preferred_language_defaults_to_zh_tw():
     # Pin: default locale is Traditional Chinese (the system's primary
-    # language per CLAUDE.md). A regression flipping to en or "" would
+    # language). A regression flipping to en or "" would
     # silently change UI language for new users.
     c = UserProfileCreate()
     assert c.preferred_language == "zh-TW"

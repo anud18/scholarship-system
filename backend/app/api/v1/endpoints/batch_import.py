@@ -1426,7 +1426,7 @@ async def download_batch_import_file(
             detail="原始檔案不存在（可能是舊版本匯入或檔案已被刪除）",
         )
 
-    # SECURITY: Validate MinIO object name (CLAUDE.md requirement)
+    # SECURITY: Validate MinIO object name (path_security.py)
     try:
         validate_object_name_minio(batch_import.file_path)
     except HTTPException as exc:

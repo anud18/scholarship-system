@@ -115,7 +115,7 @@ def get_users():
     def test_no_response_model_NOT_flagged(self, script_module):
         # Pin: endpoint WITHOUT response_model not flagged for
         # raw return — pin so refactor to manual dict wrapping
-        # (CLAUDE.md §5) doesn't trigger false positives.
+        # (ApiResponse convention) doesn't trigger false positives.
         src = """
 @router.get("/users")
 def get_users():

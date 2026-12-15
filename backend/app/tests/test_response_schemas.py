@@ -5,7 +5,7 @@ envelope schemas the system exposes.
 Why pin these?
 
 The frontend `api.ts` auto-detect path checks `if ("success" in data &&
-"message" in data)` (CLAUDE.md §5) to decide whether to unwrap the
+"message" in data)` (ApiResponse convention) to decide whether to unwrap the
 envelope. A regression that:
 
   - made `success` or `message` *optional* — auto-detect would miss
@@ -47,7 +47,7 @@ class _Item(BaseModel):
 
 def test_apiresponse_requires_success_and_message():
     # Pin: both fields are non-optional. Auto-detect on the frontend
-    # depends on BOTH keys being present (CLAUDE.md §5).
+    # depends on BOTH keys being present (ApiResponse convention).
     with pytest.raises(ValidationError):
         ApiResponse()  # type: ignore[call-arg]
 
@@ -83,7 +83,7 @@ def test_apiresponse_generic_list_payload():
 def test_apiresponse_round_trip_via_model_dump():
     # Pin: model_dump round-trip preserves the envelope shape. This is
     # the exact code path used everywhere we manually wrap responses
-    # per CLAUDE.md §5 ("Pydantic v2 — model_dump preferred").
+    # per the ApiResponse convention ("Pydantic v2 — model_dump preferred").
     src = ApiResponse[_Item](
         success=False,
         message="failed",

@@ -1,7 +1,7 @@
 /**
  * E2E spec: the 回發 path — college/admin reverting a professor full-reject.
  *
- * CLAUDE.md Review-Flow Policy: "a professor full-reject is terminal for the
+ * Review-flow policy (backend test_professor_cannot_rereview_after_full_reject): "a professor full-reject is terminal for the
  * professor: it sets application.status = rejected, and the professor cannot
  * re-review (403). Only college/admin may revert it (回發) — that is a
  * separate, explicit edit path, not a professor re-submit."

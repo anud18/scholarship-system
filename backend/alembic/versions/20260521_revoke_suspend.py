@@ -16,7 +16,7 @@ when an admin removes an item from a LOCKED roster; cleared on Excel re-export.
 
 All `add_column` calls are wrapped in existence checks so the migration is
 idempotent on partially-migrated databases (matches project convention —
-see backend/CLAUDE.md "Alembic Migration Development Rules").
+enforced by app/tests/test_migration_existence_checks.py).
 
 `quota_allocation_status` already accepts arbitrary strings (plain VARCHAR);
 the new values `revoked`/`suspended` need no DDL.

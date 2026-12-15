@@ -73,7 +73,7 @@ def test_t_default_category_is_messages():
 
 
 def test_get_user_language_no_input_defaults_zh():
-    # Pin: zh-TW is the documented default per CLAUDE.md (primary
+    # Pin: zh-TW is the documented default (primary
     # system language).
     assert get_user_language() == Language.TRADITIONAL_CHINESE.value
 

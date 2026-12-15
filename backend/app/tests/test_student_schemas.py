@@ -215,7 +215,7 @@ def test_get_student_type_three_is_undergraduate():
 
 
 def test_get_student_type_unknown_defaults_to_undergraduate():
-    # Pin: defensive default. Per CLAUDE.md, fallback to a known
+    # Pin: defensive default. By design, fallback to a known
     # bucket prevents downstream code from crashing on unexpected
     # degree codes — important because SIS occasionally returns new
     # codes that admin hasn't onboarded yet.

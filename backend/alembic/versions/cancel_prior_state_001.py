@@ -18,7 +18,7 @@ construction, since that was the only state a cancel could start from.
 
 Both `add_column` calls are wrapped in existence checks so the migration is
 idempotent on partially-migrated databases (matches project convention — see
-backend/CLAUDE.md "Alembic Migration Development Rules").
+app/tests/test_migration_existence_checks.py).
 
 Revision ID: cancel_prior_state_001
 Revises: add_appfile_idx_001

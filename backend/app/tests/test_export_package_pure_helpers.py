@@ -194,7 +194,7 @@ class TestFileTypeLabels:
         assert _is_dynamic_document_type("bank_book") is False
 
     def test_transcript_label_is_zh_tw(self):
-        # Pin: zh-TW is the system default per CLAUDE.md.
+        # Pin: zh-TW is the system default.
         assert FILE_TYPE_LABELS["transcript"] == "成績單"
 
     def test_bank_account_cover_label(self):

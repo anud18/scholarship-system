@@ -87,7 +87,7 @@ class TestFormatAllocationDisplay:
 
     def test_unknown_sub_type_falls_back_to_raw(self) -> None:
         """An unknown / new sub-type (e.g. a custom config-driven addition
-        per CLAUDE.md §3) renders as its raw key. Documented behavior."""
+        without code changes) renders as its raw key. Documented behavior."""
         assert ExcelExportService._format_allocation_display(_item("custom_x", None)) == "custom_x"
 
     def test_unknown_sub_type_with_year(self) -> None:

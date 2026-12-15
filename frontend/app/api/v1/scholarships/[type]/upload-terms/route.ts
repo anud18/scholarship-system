@@ -7,7 +7,7 @@ const INTERNAL_API_URL = process.env.INTERNAL_API_URL || "http://backend:8000";
  * Upload scholarship terms document
  *
  * This proxy endpoint handles file uploads for scholarship terms documents.
- * Following CLAUDE.md three-layer architecture:
+ * Three-layer architecture:
  * Frontend Component → Next.js Proxy → FastAPI Backend → MinIO
  */
 export async function POST(

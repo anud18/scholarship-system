@@ -169,7 +169,7 @@ async def test_defaults_violated_directive_to_unknown_when_missing():
 @pytest.mark.asyncio
 async def test_info_endpoint_returns_documented_payload():
     # Pin: GET returns the documented ApiResponse shape per
-    # CLAUDE.md §5.
+    # ApiResponse convention.
     response = await csp_report_info()
     assert response["success"] is True
     assert "CSP Violation Reporting" in response["message"]

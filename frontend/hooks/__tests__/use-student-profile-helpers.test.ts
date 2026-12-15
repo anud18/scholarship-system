@@ -14,8 +14,8 @@
  *  - The "incomplete profile" banner shows forever even after the
  *    student fills everything → support tickets.
  *  - Profile-progress ring stuck at 80% / 0% / 100% inappropriately.
- *  - Top-right menu shows "-" instead of the student's name (CLAUDE.md
- *    UX standard: never show "-" if a usable name exists).
+ *  - Top-right menu shows "-" instead of the student's name (UX
+ *    standard: never show "-" if a usable name exists).
  *
  * 16 cases. Pure jest.
  */

@@ -7,7 +7,7 @@ Applications created BEFORE PR #887 may have a ``bank_account_proof``
 ``ApplicationFile`` whose MinIO object is the literal 19-byte string
 ``b"Placeholder content"``. This happened because the OLD
 ``MinIOService.clone_file_to_application`` silently wrote a placeholder when
-its ``copy_object`` call failed (violating CLAUDE.md error-handling principle
+its ``copy_object`` call failed (violating the errors-not-fallbacks rule
 #1). PR #887 fixed the clone for NEW applications (it now uses ``CopySource``
 and re-raises on failure), but it did NOT backfill the broken rows already in
 the database. For those applications the reviewer's 存摺封面 (bank passbook

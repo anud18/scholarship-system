@@ -1546,7 +1546,7 @@ async def download_roster_excel(
         from app.services.minio_service import minio_service
 
         if use_minio and hasattr(roster, "minio_object_name") and roster.minio_object_name:
-            # SECURITY: Validate MinIO object name (CLAUDE.md requirement)
+            # SECURITY: Validate MinIO object name (path_security.py)
             try:
                 validate_object_name_minio(roster.minio_object_name)
             except HTTPException as exc:

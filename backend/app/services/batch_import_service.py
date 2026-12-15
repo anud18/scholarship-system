@@ -423,7 +423,7 @@ class BatchImportService:
         # The synthetic "general" placeholder (the model default) is NOT a real
         # sub-type, so a "general"-only scholarship must not demand a mark.
         # Mirrors application_builder.validate_sub_type_for_submission.
-        # Codes are normalized to lowercase (CLAUDE.md convention) — admin-
+        # Codes are normalized to lowercase — admin-
         # entered sub_type_list isn't case-enforced, but the forced moe_1w
         # ordering and quota/distribution lookups assume lowercase.
         real_sub_types = [st.lower() for st in (scholarship.sub_type_list or []) if st and st.lower() != "general"]

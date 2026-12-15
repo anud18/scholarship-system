@@ -147,7 +147,7 @@ def _minio_noop(monkeypatch):
 
 # ---------------------------------------------------------------------------
 # withdraw_application — zero coverage in the existing suite. These pin the
-# documented behaviour from CLAUDE.md / models/enums.py: withdraw returns
+# documented behaviour from models/enums.py: withdraw returns
 # the application to DRAFT, clears the professor assignment, and resets
 # review_stage. There is no separate "withdrawn" terminal state on this
 # path despite ApplicationStatus.withdrawn existing in the enum.

@@ -3,7 +3,7 @@ Verify that reference-data endpoints return the standardized ApiResponse shape.
 
 Wave 1 of the production-readiness rollout (audit found 10 endpoints in
 ``reference_data.py`` returning raw ``list[dict]`` / ``dict`` instead of
-``{success, message, data}`` per CLAUDE.md §5). This test pins the contract so
+``{success, message, data}`` per the ApiResponse convention). This test pins the contract so
 a regression to a bare list/dict return would fail CI rather than silently
 break the frontend's auto-detection in ``frontend/lib/api.ts``.
 

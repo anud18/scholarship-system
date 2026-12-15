@@ -3,7 +3,7 @@ Regex Validator Utility
 
 Provides secure regex pattern validation to prevent regex injection and ReDoS attacks.
 
-Security Guidelines (CLAUDE.md):
+Security Guidelines:
 - Validate regex complexity before compilation
 - Limit pattern length
 - Detect potentially dangerous patterns

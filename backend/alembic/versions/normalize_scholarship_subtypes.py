@@ -2,7 +2,7 @@
 
 統一獎學金子類型為小寫格式：
 - 將所有 sub_scholarship_type 和 main_scholarship_type 統一為小寫
-- 符合 CLAUDE.md Enum Consistency Guidelines
+- 符合 enum 一致性規範（test_enum_storage_convention.py）
 
 Revision ID: normalize_scholarship_subtypes
 Revises: 9dca472f0b61

@@ -45,7 +45,7 @@ async def test_nonexistent_student_returns_404(authed_admin_client):
 
 @pytest.mark.asyncio
 async def test_valid_student_returns_wrapped_api_response(authed_admin_client):
-    """Successful path returns ApiResponse-wrapped data per CLAUDE.md §5."""
+    """Successful path returns ApiResponse-wrapped data per the ApiResponse convention."""
     from decimal import Decimal
 
     from app.schemas.student_scholarship_history import (

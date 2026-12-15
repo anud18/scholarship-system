@@ -8,7 +8,7 @@ Pins the aggregation contract for
   caller appear in the response. Empty perms ⇒ empty data, success=True.
 - Counts: applications, reviews-by-recommendation, items-by-sub-type-and-
   recommendation roll up correctly.
-- Response shape: `{success, message, data}` per CLAUDE.md §5.
+- Response shape: `{success, message, data}` per the ApiResponse convention.
 - Recommendation values stay strings ('approve' | 'partial_approve' |
   'reject' for reviews; 'approve' | 'reject' for items) so the frontend
   doesn't have to special-case enums.

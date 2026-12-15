@@ -312,7 +312,7 @@ class MinIOService:
             # 複製檔案到申請路徑。
             # 注意：minio 7.x 的 copy_object 參數為 source（必須是 CopySource 物件），
             # 不是字串 copy_source。若複製失敗必須直接 raise，
-            # 嚴禁寫入 placeholder 假檔（違反 CLAUDE.md 原則 #1，會產生污染資料）。
+            # 嚴禁寫入 placeholder 假檔（違反「錯誤不得以假資料替代」原則，會產生污染資料）。
             self.client.copy_object(
                 bucket_name=self.default_bucket,
                 object_name=new_object_name,
