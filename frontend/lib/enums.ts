@@ -476,12 +476,20 @@ export enum NotificationPriority {
   URGENT = "urgent",  // Renamed from CRITICAL to match backend
 }
 
+/** Delivery status of a sent email (email history). Never "cancelled". */
 export enum EmailStatus {
+  PENDING = "pending",
+  SENT = "sent",
+  FAILED = "failed",
+  BOUNCED = "bounced",
+}
+
+/** Status of a scheduled (not yet delivered) email. */
+export enum ScheduleStatus {
   PENDING = "pending",
   SENT = "sent",
   CANCELLED = "cancelled",
   FAILED = "failed",
-  BOUNCED = "bounced",
 }
 
 export enum EmailCategory {
@@ -650,14 +658,12 @@ export const getEmailStatusLabel = (
     zh: {
       [EmailStatus.PENDING]: "待發送",
       [EmailStatus.SENT]: "已發送",
-      [EmailStatus.CANCELLED]: "已取消",
       [EmailStatus.FAILED]: "發送失敗",
       [EmailStatus.BOUNCED]: "退信",
     },
     en: {
       [EmailStatus.PENDING]: "Pending",
       [EmailStatus.SENT]: "Sent",
-      [EmailStatus.CANCELLED]: "Cancelled",
       [EmailStatus.FAILED]: "Failed",
       [EmailStatus.BOUNCED]: "Bounced",
     },
@@ -673,10 +679,46 @@ export const getEmailStatusVariant = (
       return "outline";
     case EmailStatus.SENT:
       return "default";
-    case EmailStatus.CANCELLED:
-      return "secondary";
     case EmailStatus.FAILED:
     case EmailStatus.BOUNCED:
+      return "destructive";
+    default:
+      return "outline";
+  }
+};
+
+export const getScheduleStatusLabel = (
+  status: ScheduleStatus,
+  locale: "zh" | "en" = "zh"
+): string => {
+  const labels = {
+    zh: {
+      [ScheduleStatus.PENDING]: "待發送",
+      [ScheduleStatus.SENT]: "已發送",
+      [ScheduleStatus.CANCELLED]: "已取消",
+      [ScheduleStatus.FAILED]: "發送失敗",
+    },
+    en: {
+      [ScheduleStatus.PENDING]: "Pending",
+      [ScheduleStatus.SENT]: "Sent",
+      [ScheduleStatus.CANCELLED]: "Cancelled",
+      [ScheduleStatus.FAILED]: "Failed",
+    },
+  };
+  return labels[locale][status];
+};
+
+export const getScheduleStatusVariant = (
+  status: ScheduleStatus
+): "default" | "secondary" | "destructive" | "outline" => {
+  switch (status) {
+    case ScheduleStatus.PENDING:
+      return "outline";
+    case ScheduleStatus.SENT:
+      return "default";
+    case ScheduleStatus.CANCELLED:
+      return "secondary";
+    case ScheduleStatus.FAILED:
       return "destructive";
     default:
       return "outline";
