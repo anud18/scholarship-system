@@ -146,12 +146,6 @@ export default defineConfig({
 git fetch origin && git checkout -b fix/issue-<N>-<slug> origin/main
 ```
 
-### Rules (from CLAUDE.md)
-- Never return fallback/mock data on DB failure — throw directly
-- All API endpoints return `{"success": bool, "message": str, "data": any}`
-- Enums: Python lowercase, TypeScript UPPERCASE names / lowercase values, Postgres lowercase
-- After touching backend schemas: `cd frontend && bun run api:generate`
-
 ### Lint after editing
 ```bash
 # Backend
@@ -160,7 +154,7 @@ docker compose -f docker-compose.dev.yml exec backend python -m black <files>
 docker compose -f docker-compose.dev.yml exec frontend bun run lint
 ```
 
-CI hard-gates `flake8 --select=B904,B014` as well as black (see `backend/CLAUDE.md` → Lint is HARD-gated). If the dev image lacks flake8, run it on the host instead of skipping it.
+CI hard-gates `flake8 --select=B904,B014` as well as black (see `backend/CLAUDE.md`). If the dev image lacks flake8, run it on the host instead of skipping it.
 
 **`exec` failing with "current working directory is outside of container mount namespace root"?** The backend container drifted unhealthy. Restart it and retry:
 ```bash

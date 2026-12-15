@@ -1,12 +1,54 @@
 {
-  "extends": ["next/core-web-vitals", "next/typescript"],
+  "extends": [
+    "next/core-web-vitals",
+    "next/typescript"
+  ],
   "rules": {
     "@typescript-eslint/no-unused-vars": "off",
     "@typescript-eslint/no-explicit-any": "off",
     "react-hooks/exhaustive-deps": "off",
     "react/no-unescaped-entities": "off",
     "@typescript-eslint/ban-ts-comment": "off",
-    "@typescript-eslint/prefer-const": "off"
+    "@typescript-eslint/prefer-const": "off",
+    "@typescript-eslint/no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "xlsx",
+            "message": "Lazy-load heavy libs: `await import(\"xlsx\")` inside the handler, not a top-level import.",
+            "allowTypeImports": true
+          },
+          {
+            "name": "exceljs",
+            "message": "Lazy-load heavy libs: `await import(\"exceljs\")` inside the handler, not a top-level import.",
+            "allowTypeImports": true
+          },
+          {
+            "name": "react-pdf",
+            "message": "Lazy-load heavy libs: `await import(\"react-pdf\")` inside the handler, not a top-level import.",
+            "allowTypeImports": true
+          }
+        ]
+      }
+    ]
   },
-  "ignorePatterns": ["node_modules/", ".next/", "out/", "build/", "coverage/"]
+  "ignorePatterns": [
+    "node_modules/",
+    ".next/",
+    "out/",
+    "build/",
+    "coverage/"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "components/inline-pdf-viewer.tsx",
+        "lib/pdf-worker.ts"
+      ],
+      "rules": {
+        "@typescript-eslint/no-restricted-imports": "off"
+      }
+    }
+  ]
 }

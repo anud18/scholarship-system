@@ -7,7 +7,7 @@
  * (sub_type, renewal_year) 分組呈現。資料來源：
  *   GET /api/v1/renewals/distribution-result
  *
- * 設計參考：docs/superpowers/plans/2026-05-13-renewal-application.md §14.1
+ * 設計參考：PR #278 renewal-application plan §14.1
  */
 
 import { useCallback, useEffect, useState } from "react";

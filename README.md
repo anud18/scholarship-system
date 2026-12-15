@@ -698,8 +698,7 @@ cd frontend && bun run api:generate
 
 ### Architecture Documentation
 - `docs/architecture/system-overview.md` - High-level architecture
-- `docs/architecture/database-schema.md` - Database design
-- `docs/architecture/api-design.md` - API design principles
+- `docs/Table_Description.md` - SIS student-record fields per scholarship
 
 ### Development Guides
 - `docs/development/migration-guides.md` - Database migration guides

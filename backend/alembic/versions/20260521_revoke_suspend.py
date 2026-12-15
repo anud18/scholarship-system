@@ -1,6 +1,6 @@
 """Add revoke/suspend metadata to applications + excel_stale flag to payment_rosters.
 
-Spec: docs/superpowers/specs/2026-05-21-revoke-suspend-distribution-design.md
+Spec: PR #754 (revoke/suspend distribution design)
 
 # Schema changes
 
