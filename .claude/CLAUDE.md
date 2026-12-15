@@ -12,7 +12,7 @@ Their failure messages say how to fix.
 1. **Errors, not fallbacks.** When data retrieval fails, raise. Never return placeholder/mock/default data.
 2. **No backward compatibility.** Change code directly; no shims, aliases or deprecation paths.
 3. **Configuration-driven scholarships.** Branch on `scholarship_configurations` / config fields, never on a scholarship name or code literal. A new scholarship type is DB rows, not code.
-4. **Enums.** Python, PostgreSQL and `frontend/lib/enums.ts` must agree (guarded). Scholarship sub-types (`nstc`, `moe_1w`, …) are config strings in `scholarship_configurations.quotas`, lowercase_underscore, never an enum.
+4. **Enums.** Python ↔ `frontend/lib/enums.ts` and Python ↔ SQLAlchemy storage are guarded; the PostgreSQL type is not, so a new/renamed value also needs an Alembic `ALTER TYPE ... ADD VALUE` migration. Scholarship sub-types (`nstc`, `moe_1w`, …) are config strings in `scholarship_configurations.quotas`, lowercase_underscore, never an enum.
 5. **API responses.** Endpoints return `{"success": bool, "message": str, "data": ...}` (`.model_dump()` Pydantic objects); no `response_model=`. After changing endpoints/schemas run `cd frontend && bun run api:generate` (CI checks the sync).
 7. **Application data.** `student_data` is only the SIS API snapshot taken at submit time; student-entered form data and uploads go in `submitted_form_data`. Review is recommend/rank only: no scores.
 
