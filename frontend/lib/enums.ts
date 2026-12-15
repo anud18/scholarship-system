@@ -544,6 +544,7 @@ export enum RosterAuditAction {
   ITEM_ADD = "item_add",
   ITEM_REMOVE = "item_remove",
   ITEM_UPDATE = "item_update",
+  ITEM_RESTORE = "item_restore",
 }
 
 export enum RosterAuditLevel {
@@ -703,6 +704,7 @@ export const getRosterAuditActionLabel = (
       [RosterAuditAction.ITEM_ADD]: "新增明細",
       [RosterAuditAction.ITEM_REMOVE]: "移除明細",
       [RosterAuditAction.ITEM_UPDATE]: "更新明細",
+      [RosterAuditAction.ITEM_RESTORE]: "回復明細",
     },
     en: {
       [RosterAuditAction.CREATE]: "Create",
@@ -720,6 +722,7 @@ export const getRosterAuditActionLabel = (
       [RosterAuditAction.ITEM_ADD]: "Add Item",
       [RosterAuditAction.ITEM_REMOVE]: "Remove Item",
       [RosterAuditAction.ITEM_UPDATE]: "Update Item",
+      [RosterAuditAction.ITEM_RESTORE]: "Restore Item",
     },
   };
   return labels[locale][action];
