@@ -6,16 +6,14 @@ Background
 is auto-marked ``asyncio``. The CI **unit** lane runs ``-m "not integration and
 not asyncio"`` — it therefore EXCLUDES every async test. The only lane that
 collects async tests by mark is **integration** (``-m "integration or
-asyncio"``), but it is gated to a ``test-path`` glob. If that glob does not match
+asyncio"``), but it is gated to a ``test-path``. If that path does not cover
 a file, the file's async tests run in NO lane — exactly the silent gap that let
 ~64 files rot outside CI (fixed in the wire-orphaned-async-tests change).
 
-The same class of gap exists for SYNC tests via file placement: every CI lane
-addresses files through the non-recursive shell glob ``app/tests/test_*.py`` (or
-explicit file lists), so a test file placed in a SUBDIRECTORY of ``app/tests``
-or in the legacy ``backend/tests/`` sibling dir is silently skipped by every
-lane — that hid 7 files (~73 tests) until the 2026-07 test audit moved them to
-the top level.
+The same class of gap exists for SYNC tests via file placement: a test file
+outside every lane's ``test-path``, such as one in the legacy ``backend/tests/``
+sibling dir, is silently skipped — that hid 7 files (~73 tests) until the
+2026-07 test audit moved them.
 
 These tests parse ``.github/workflows/ci.yml`` and assert:
 
@@ -25,9 +23,10 @@ These tests parse ``.github/workflows/ci.yml`` and assert:
    or the legacy ``backend/tests/`` location — is matched by at least one
    lane's ``test-path``.
 
-They fail the moment someone adds a test file the lane globs can't reach, or
-narrows those globs again. Keep test files DIRECTLY in ``app/tests/`` (no
-subdirectories) unless you also widen the CI lane globs.
+They fail the moment someone adds a test file the lanes can't reach, or narrows
+those paths again. A ``test-path`` entry is a directory (pytest recurses into
+it), a file, or a glob. Prefer the directory: a glob expands to one argument per
+file and pytest re-walks the directory for each of them.
 """
 
 import ast
@@ -53,7 +52,7 @@ def _file_has_async_test(path: Path) -> bool:
 
 
 def _lane_paths() -> list[str]:
-    """All test-path globs/files across every CI backend-test lane."""
+    """All test-path entries across every CI backend-test lane."""
     doc = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
     includes = doc["jobs"]["backend-tests"]["strategy"]["matrix"]["include"]
     paths: list[str] = []
@@ -62,6 +61,10 @@ def _lane_paths() -> list[str]:
         if tp:
             paths.extend(tp.split())
     return paths
+
+
+def _is_covered(rel: str, lane_paths: list[str]) -> bool:
+    return any(fnmatch.fnmatch(rel, path) or rel.startswith(f"{path.rstrip('/')}/") for path in lane_paths)
 
 
 def _all_backend_test_files() -> list[Path]:
@@ -86,7 +89,7 @@ def test_no_orphaned_async_test_files():
         if not _file_has_async_test(f):
             continue
         rel = f.relative_to(BACKEND_DIR).as_posix()
-        if not any(fnmatch.fnmatch(rel, glob) for glob in lane_paths):
+        if not _is_covered(rel, lane_paths):
             orphans.append(rel)
 
     assert not orphans, (
@@ -98,10 +101,9 @@ def test_no_orphaned_async_test_files():
 
 
 def test_no_test_files_outside_ci_lanes():
-    """Sync counterpart: a test file in an app/tests SUBDIRECTORY or in the
-    legacy backend/tests/ dir matches no lane glob and silently never runs in
-    CI (7 files / ~73 tests rotted this way until 2026-07). Move new test
-    files directly into app/tests/, or widen the lane globs."""
+    """Sync counterpart: a test file outside every lane path, e.g. in the legacy
+    backend/tests/ dir, silently never runs in CI (7 files / ~73 tests rotted
+    this way until 2026-07). Move it under app/tests/, or widen the lanes."""
     if not CI_YML.exists():
         pytest.skip("ci.yml not found (not running from the repo checkout)")
 
@@ -111,11 +113,10 @@ def test_no_test_files_outside_ci_lanes():
     orphans = []
     for f in _all_backend_test_files():
         rel = f.relative_to(BACKEND_DIR).as_posix()
-        if not any(fnmatch.fnmatch(rel, glob) for glob in lane_paths):
+        if not _is_covered(rel, lane_paths):
             orphans.append(rel)
 
     assert not orphans, (
         f"These test files match NO CI lane test-path ({lane_paths}) and therefore "
-        "run in no CI lane at all. Move them directly under app/tests/ (the lane "
-        f"globs are non-recursive) or add them to a lane: {orphans}"
+        f"run in no CI lane at all. Move them under app/tests/ or add them to a lane: {orphans}"
     )

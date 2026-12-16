@@ -12,11 +12,12 @@ This document describes the CI/CD pipeline for the Scholarship Management System
 
 **Purpose**: Orchestrate the complete CI/CD process
 
-**Jobs** (actual, see `ci.yml`):
+**Jobs** (actual, see `ci.yml`; all start in parallel once changed paths are known):
 - **quick-checks**: black/flake8 (hard on B904/B014), frontend lint, dependency check (`npm audit` hard-gated at high)
-- **backend-tests**: matrix of `smoke` / `unit` / `integration` lanes (all hard-gated) against real PostgreSQL
+- **backend-tests**: matrix of `smoke` / `unit` / `integration` lanes (all hard-gated). Tests run on in-memory SQLite; `unit` and `integration` use `pytest -n logical`, and only `smoke` starts PostgreSQL, to verify migrations + seed
 - **frontend-tests**: `jest --coverage` (hard on test failures; coverage not gated)
-- **e2e-smoke**: brings up docker-compose.dev and runs `@smoke` Playwright specs (hard-gated since #948)
+- **e2e-smoke**: brings up docker-compose.dev with the `docker-compose.ci.yml` overlay and runs `@smoke` Playwright specs (hard-gated since #948). Reuses main's published backend image when its Dockerfile and pyproject.toml match the PR
+- **docker-build-check**: builds the dev stack images on PRs that touch a Dockerfile or anything the images install from
 - **performance-test**: k6 (main-branch push only; advisory)
 - **notify**: pipeline status summary
 

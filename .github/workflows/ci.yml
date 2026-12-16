@@ -64,7 +64,14 @@ jobs:
             docker:
               - 'docker-compose*.yml'
               - '**/Dockerfile*'
-              - '.dockerignore'
+              - '**/.dockerignore'
+              # Everything the image builds install from or run at install time.
+              - 'backend/pyproject.toml'
+              - 'mock-student-api/**'
+              - 'frontend/package.json'
+              - 'frontend/bun.lock'
+              - 'frontend/scripts/**'
+              - 'frontend/next.config*'
             workflows:
               - '.github/workflows/**'
             dependencies:
@@ -262,21 +269,26 @@ jobs:
   backend-tests:
     name: Backend Tests (${{ matrix.test-suite }})
     runs-on: ubuntu-latest
-    needs: [changes, quick-checks]
-    if: ${{ always() && !failure() && needs.changes.outputs.backend == 'true' }}
+    # Runs alongside quick-checks: lint and tests share no data, so waiting for
+    # lint only delayed the result.
+    needs: changes
+    if: ${{ needs.changes.outputs.backend == 'true' }}
 
     services:
       postgres:
-        image: postgres:15-alpine
+        # An empty image means "no service container". The tests use in-memory
+        # SQLite (see conftest.py); PostgreSQL only verifies migrations + seed,
+        # which the smoke lane does once.
+        image: ${{ matrix.postgres-image }}
         env:
           POSTGRES_USER: test_user
           POSTGRES_PASSWORD: test_password
           POSTGRES_DB: test_db
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 30
         ports:
           - 5432:5432
 
@@ -297,6 +309,7 @@ jobs:
             # exercise removed schemas and are not smoke-marked.
             test-path: "app/tests/test_health.py app/tests/test_mock_sso.py app/tests/test_auth_service.py app/tests/test_critical_workflows.py app/tests/test_application_service.py app/tests/test_scholarship_rules_service.py app/tests/test_eligibility_service.py app/tests/test_roster_service_generation.py"
             test-mark: "smoke"
+            postgres-image: postgres:15-alpine
             # All four bugs documented in PR #166 (ci.yml:225-241) are now fixed:
             #   * pytest.ini: [tool:pytest] → [pytest] so --strict-markers works
             #   * test_mock_sso: replaced module-level TestClient with fixture-
@@ -306,8 +319,14 @@ jobs:
             # Smoke lane is now hard-gated (continue-on-error: false).
             continue-on-error: false
           - test-suite: unit
-            test-path: app/tests/test_*.py
+            # The directory, NOT app/tests/test_*.py: the shell expands that glob
+            # to ~480 arguments and pytest re-walks the directory for each one,
+            # so collection time grew with the square of the number of files.
+            test-path: app/tests
             test-mark: "not integration and not asyncio"
+            # "logical", not "auto": with psutil installed, auto counts physical
+            # cores, which is half of the runner's vCPUs.
+            pytest-args: "-n logical --dist worksteal"
             continue-on-error: false
           - test-suite: integration
             # ALL test files; the `integration or asyncio` mark then selects only
@@ -320,11 +339,12 @@ jobs:
             #
             # NOTE: the former dedicated `critical-workflows` lane
             # (test_critical_workflows.py -m integration) was removed as fully
-            # redundant — that file already runs here (matched by test_*.py +
-            # its `integration` marks) AND in the smoke lane's explicit list, so
+            # redundant — that file already runs here (it is in app/tests and has
+            # `integration` marks) AND in the smoke lane's explicit list, so
             # the extra PG-provisioned matrix row added zero coverage.
-            test-path: "app/tests/test_*.py"
+            test-path: app/tests
             test-mark: "integration or asyncio"
+            pytest-args: "-n logical --dist worksteal"
             continue-on-error: false
 
     steps:
@@ -336,32 +356,30 @@ jobs:
       # Docker image (see backend/Dockerfile). CI runs on a bare runner, so the
       # font must be installed here for the build_pdf / export-pdf tests to render.
       - name: Install CJK font (reportlab PDF export tests)
+        # The runner image usually ships usable package lists; refresh them only
+        # when the direct install fails.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
+          install_font() { sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei; }
+          install_font || { sudo apt-get update && install_font; }
 
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-          cache: 'pip'
 
-      - name: Cache pip dependencies
-        uses: actions/cache@v5
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.4.2
         with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements*.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
+          enable-cache: true
+          cache-dependency-glob: backend/requirements*.txt
 
+      # requirements-dev.txt includes requirements.txt.
       - name: Install dependencies
         working-directory: ./backend
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -r requirements-dev.txt || pip install pytest pytest-asyncio pytest-cov
+        run: uv pip install --system --compile-bytecode -r requirements-dev.txt
 
       - name: Wait for PostgreSQL
+        if: matrix.postgres-image
         run: |
           until pg_isready -h localhost -p 5432 -U test_user; do
             echo "Waiting for PostgreSQL to be ready..."
@@ -369,6 +387,7 @@ jobs:
           done
 
       - name: Initialize database schema with Alembic
+        if: matrix.postgres-image
         working-directory: ./backend
         env:
           DATABASE_URL: "postgresql+asyncpg://test_user:test_password@localhost:5432/test_db"
@@ -383,6 +402,7 @@ jobs:
           alembic upgrade head
 
       - name: Seed test data
+        if: matrix.postgres-image
         working-directory: ./backend
         env:
           DATABASE_URL: "postgresql+asyncpg://test_user:test_password@localhost:5432/test_db"
@@ -412,7 +432,7 @@ jobs:
           TESTING: true
           PYTEST_CURRENT_TEST: true
         run: |
-          python -m pytest ${{ matrix.test-path }} \
+          python -m pytest ${{ matrix.test-path }} ${{ matrix.pytest-args }} \
             -v \
             -m "${{ matrix.test-mark }}" \
             --cov=app \
@@ -476,8 +496,8 @@ jobs:
   frontend-tests:
     name: Frontend Tests
     runs-on: ubuntu-latest
-    needs: [changes, quick-checks]
-    if: ${{ always() && !failure() && needs.changes.outputs.frontend == 'true' }}
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend == 'true' }}
 
     steps:
       - name: Checkout
@@ -537,7 +557,7 @@ jobs:
   performance-test:
     name: Performance Tests
     runs-on: ubuntu-latest
-    needs: [backend-tests, frontend-tests]
+    needs: [quick-checks, backend-tests, frontend-tests]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
 
     steps:
@@ -569,9 +589,11 @@ jobs:
   e2e-smoke:
     name: E2E Smoke
     runs-on: ubuntu-24.04  # Playwright 1.60 has no chromium build for ubuntu-latest (26.04)
-    needs: [changes, backend-tests, frontend-tests]
-    if: ${{ always() && !failure() && github.event_name == 'pull_request' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true') }}
+    needs: changes
+    if: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.docker == 'true') }}
     timeout-minutes: 15
+    env:
+      COMPOSE_FILE: docker-compose.dev.yml:docker-compose.ci.yml
 
     steps:
       - name: Checkout
@@ -595,32 +617,48 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-bun-
 
-      - name: Bring up docker-compose.dev.yml
-        # Best-effort bringup. The compose file references private GHCR
-        # images alongside `build:` directives — pulls may fail without
-        # ghcr.io auth, then `up --build` rebuilds locally. We tolerate
-        # both pull and build failures at THIS step so the readiness
-        # check controls the outcome; the not-ready guard below then
-        # fails the job hard (no more silent green no-op).
+      - name: Install frontend dependencies
+        working-directory: ./frontend
+        run: bun install --frozen-lockfile
+
+      # Reuse main's published backend image when this PR has the same Dockerfile
+      # and pyproject.toml (the source itself is bind-mounted); otherwise build.
+      - name: Choose backend image
+        run: |
+          image=ghcr.io/anud18/scholarship-system-backend:latest
+          baked() { docker run --rm --network none --entrypoint cat "$image" "/app/$1"; }
+          if docker pull --quiet "$image" \
+             && cmp <(baked Dockerfile) backend/Dockerfile \
+             && cmp <(baked pyproject.toml) backend/pyproject.toml; then
+            echo "Reusing $image"
+          else
+            echo "Published image does not match this PR; building the backend image"
+            docker compose build backend
+          fi
+
+      - name: Bring up the dev stack
+        # Tolerate failures at THIS step so the readiness check controls the
+        # outcome; the not-ready guard below then fails the job hard (no more
+        # silent green no-op).
         continue-on-error: true
         run: |
-          docker compose -f docker-compose.dev.yml pull --quiet 2>&1 | tail -5 || true
-          docker compose -f docker-compose.dev.yml up -d --build 2>&1 | tail -50 || true
+          docker compose up -d 2>&1 | tail -50 || true
           echo "Waiting for backend (/health) and frontend (:3000)..."
           ready=0
-          for i in $(seq 1 90); do
+          deadline=$((SECONDS + 180))
+          while [ "$SECONDS" -lt "$deadline" ]; do
             if curl -fsS http://localhost:8000/health > /dev/null 2>&1 \
                && curl -fsS http://localhost:3000 > /dev/null 2>&1; then
-              echo "Services up after ${i}s"
+              echo "Services up after ${SECONDS}s"
               ready=1
               break
             fi
-            sleep 2
+            sleep 1
           done
           if [ "$ready" -ne 1 ]; then
             echo "::warning title=e2e-smoke::Services did not become ready; the guard step will fail the job."
-            docker compose -f docker-compose.dev.yml ps || true
-            docker compose -f docker-compose.dev.yml logs --tail=100 || true
+            docker compose ps || true
+            docker compose logs --tail=100 || true
           fi
           echo "READY=$ready" >> "$GITHUB_ENV"
 
@@ -641,23 +679,19 @@ jobs:
         # for nightly E2E Full in #193 (commit d13ba1b).
         if: env.READY == '1'
         run: |
-          docker compose -f docker-compose.dev.yml exec -T backend alembic upgrade head
-          docker compose -f docker-compose.dev.yml exec -T backend python -m app.seed || echo "seed completed"
+          docker compose exec -T backend alembic upgrade head
+          docker compose exec -T backend python -m app.seed || echo "seed completed"
 
       - name: Install Playwright browsers
         if: env.READY == '1'
         working-directory: ./frontend
+        # No --with-deps: the ubuntu-24.04 runner image ships Chrome, and with it
+        # every system library Chromium needs. The CJK font is the one thing
+        # missing; without it the report screenshots show boxes for Chinese.
         run: |
-          # docker compose up --build (above) can leave behind a
-          # node_modules tree owned by the in-container root user when
-          # the bind-mount + anonymous-volume interplay misbehaves on
-          # the runner. Subsequent host-level `bun install` then trips
-          # with EACCES on a random transitive dep (we've seen @adobe).
-          # Re-take ownership before installing — no-op if the dir is
-          # already runner-owned or doesn't exist.
-          sudo chown -R "$(id -u):$(id -g)" node_modules 2>/dev/null || true
-          bun install --frozen-lockfile
-          bunx playwright install --with-deps chromium
+          install_font() { sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei; }
+          install_font || { sudo apt-get update && install_font; }
+          bunx playwright install chromium
 
       - name: Run @smoke specs
         if: env.READY == '1'
@@ -668,7 +702,7 @@ jobs:
 
       - name: Dump backend logs on failure
         if: failure()
-        run: docker compose -f docker-compose.dev.yml logs backend frontend --tail=200 || true
+        run: docker compose logs backend frontend --tail=200 || true
 
       - name: Upload Playwright report
         if: always()
@@ -680,9 +714,22 @@ jobs:
             frontend/test-results/
           retention-days: 7
 
-      - name: Tear down docker-compose.dev.yml
-        if: always()
-        run: docker compose -f docker-compose.dev.yml down -v || true
+  # E2E Smoke no longer builds the images it runs, so build them here whenever
+  # something an image is built from changes. Source-only PRs still get a full
+  # `next build` from the Bundle Size Analysis job in dev-workflow.yml.
+  docker-build-check:
+    name: Docker Build Check
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.docker == 'true' }}
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Build dev stack images
+        run: docker compose -f docker-compose.dev.yml build
 
   # Notification
   notify:
