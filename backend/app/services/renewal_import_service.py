@@ -7,18 +7,18 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
-from sqlalchemy import and_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, ServiceUnavailableError
 from app.models.application import Application, ApplicationStatus
-from app.models.application_sequence import ApplicationSequence
 from app.models.batch_import import BatchImport
 from app.models.enums import BatchImportStatus, ReviewStage, Semester
 from app.models.scholarship import ScholarshipConfiguration, ScholarshipType
 from app.models.user import User
 from app.schemas.renewal_import import RenewalDataRow
-from app.services.batch_import_service import _normalize_identifier, _normalize_optional
+from app.services.application_builder import lock_application_sequence, next_app_id
+from app.services.batch_import_service import _normalize_identifier, _normalize_optional, iter_sis_lookups
 from app.services.student_service import StudentService
 
 logger = logging.getLogger(__name__)
@@ -195,11 +195,9 @@ class RenewalImportService:
 
         # SIS existence check (real recipients must resolve to a snapshot at 造冊 time).
         if getattr(self.student_service, "api_enabled", False):
-            for r in parsed_rows:
+            async for r, info in iter_sis_lookups(parsed_rows, self.student_service.get_student_basic_info):
                 sid = r["student_id"]
-                try:
-                    info = await self.student_service.get_student_basic_info(sid)
-                except ServiceUnavailableError:
+                if isinstance(info, ServiceUnavailableError):
                     warnings.append(
                         {
                             "row_number": r["row_number"],
@@ -210,8 +208,9 @@ class RenewalImportService:
                         }
                     )
                     break
-                except Exception:  # noqa: BLE001 - a single-row SIS error must not abort the whole preview
-                    logger.warning("SIS error for %s", sid, exc_info=True)
+                if isinstance(info, BaseException):
+                    # A single-row SIS error must not abort the whole preview.
+                    logger.warning("SIS error for %s", sid, exc_info=info)
                     continue
                 if not info:
                     errors.append(
@@ -378,50 +377,32 @@ class RenewalImportService:
                 message=f"找不到 {academic_year} 學年度的獎學金配置，請先建立配置。", batch_id=batch_import.id
             )
 
-        seq_semester = semester if semester is not None else "yearly"
         current_row = 0
         applications: List[Application] = []
         try:
             user_map = await self._get_or_create_users_bulk(
                 [{"student_id": r["student_id"], "student_name": r["student_name"]} for r in parsed_rows]
             )
-            for idx, row in enumerate(parsed_rows):
-                current_row = row.get("row_number", idx + 2)
-                user = user_map[row["student_id"]]
-
-                # Inline sequential app_id with 'R' (renewal) suffix — same lock pattern as batch import.
-                seq_stmt = (
-                    select(ApplicationSequence)
-                    .where(
-                        and_(
-                            ApplicationSequence.academic_year == academic_year,
-                            ApplicationSequence.semester == seq_semester,
-                        )
-                    )
-                    .with_for_update()
-                )
-                seq_record = (await self.db.execute(seq_stmt)).scalar_one_or_none()
-                if not seq_record:
-                    seq_record = ApplicationSequence(
-                        academic_year=academic_year, semester=seq_semester, last_sequence=0
-                    )
-                    self.db.add(seq_record)
-                    await self.db.flush()
-                seq_record.last_sequence += 1
-                app_id = f"{ApplicationSequence.format_app_id(academic_year, seq_semester, seq_record.last_sequence)}R"
-
-                student_data = None
-                try:
-                    student_data = await self.student_service.get_student_snapshot(
-                        row["student_id"], academic_year=str(academic_year), semester=semester
-                    )
-                except (NotFoundError, ServiceUnavailableError):
-                    logger.warning("SIS snapshot unavailable for %s", row["student_id"], exc_info=True)
+            # Every snapshot before the sequence lock: that lock blocks online
+            # submissions, and SIS takes far longer than the inserts do.
+            snapshots: List[Dict[str, Any]] = []
+            async for row, snapshot in iter_sis_lookups(
+                parsed_rows,
+                lambda sid: self.student_service.get_student_snapshot(
+                    sid, academic_year=str(academic_year), semester=semester
+                ),
+            ):
+                current_row = row.get("row_number", len(snapshots) + 2)
+                if isinstance(snapshot, (NotFoundError, ServiceUnavailableError)):
+                    logger.warning("SIS snapshot unavailable for %s", row["student_id"], exc_info=snapshot)
+                    snapshot = None
+                elif isinstance(snapshot, BaseException):
+                    raise snapshot
 
                 # A row without a snapshot has no std_stdcode, so 造冊 hard-skips it —
                 # creating an approved renewal that silently vanishes from the roster.
                 # Fail the whole (all-or-nothing) batch instead (spec §6).
-                if not student_data:
+                if not snapshot:
                     raise BatchImportError(
                         message=(
                             f"學號 {row['student_id']} 無法取得學籍資料"
@@ -429,6 +410,13 @@ class RenewalImportService:
                         ),
                         batch_id=batch_import.id,
                     )
+                snapshots.append(snapshot)
+
+            sequence = await lock_application_sequence(self.db, academic_year, semester)
+            for idx, (row, student_data) in enumerate(zip(parsed_rows, snapshots)):
+                current_row = row.get("row_number", idx + 2)
+                user = user_map[row["student_id"]]
+                app_id = next_app_id(sequence, suffix="R")
 
                 now = datetime.now(timezone.utc)
                 application = Application(
@@ -465,8 +453,9 @@ class RenewalImportService:
                 )
                 self.db.add(application)
                 applications.append(application)
+                # Per row, so a constraint violation is reported against current_row.
+                await self.db.flush()
 
-            await self.db.flush()
             created_ids = [app.id for app in applications]
         except Exception as e:  # noqa: BLE001 - convert to BatchImportError after rollback
             await self.db.rollback()

@@ -8,7 +8,7 @@ two paths belongs here — that is the module's only admission criterion.
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Collection, Dict, List, Mapping, Optional
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -100,22 +100,11 @@ def build_submitted_application_values(scholarship, config) -> Dict[str, Any]:
     }
 
 
-async def generate_app_id(
-    db: AsyncSession,
-    academic_year: int,
-    semester,
-    *,
-    suffix: str = "",
-    commit: bool = True,
-) -> str:
-    """Generate a sequential application ID with database row locking.
+async def lock_application_sequence(db: AsyncSession, academic_year: int, semester) -> ApplicationSequence:
+    """Row-lock (creating if needed) the app-id sequence of one academic period.
 
-    Format: APP-{academic_year}-{semester_code}-{sequence:05d}{suffix}
-
-    commit=True releases the sequence row lock immediately (student path).
-    commit=False keeps the lock until the caller's transaction ends — the
-    batch import path relies on this to stay atomic, at the cost of
-    blocking online submissions for the duration of the import.
+    The lock lasts until the caller's transaction ends and blocks online submissions
+    for that period, so do slow work (SIS lookups) before taking it.
     """
     if semester is None:
         semester = "yearly"
@@ -133,46 +122,78 @@ async def generate_app_id(
         .with_for_update()
     )
     result = await db.execute(stmt)
-    seq_record = result.scalar_one_or_none()
+    sequence = result.scalar_one_or_none()
 
-    if not seq_record:
-        seq_record = ApplicationSequence(academic_year=academic_year, semester=semester, last_sequence=0)
-        db.add(seq_record)
+    if not sequence:
+        sequence = ApplicationSequence(academic_year=academic_year, semester=semester, last_sequence=0)
+        db.add(sequence)
         await db.flush()
 
-    seq_record.last_sequence += 1
-    sequence_num = seq_record.last_sequence
+    return sequence
 
-    if commit:
-        await db.commit()
 
-    app_id = ApplicationSequence.format_app_id(academic_year, semester, sequence_num)
+def next_app_id(sequence: ApplicationSequence, *, suffix: str = "") -> str:
+    """Consume the next number of a sequence locked by :func:`lock_application_sequence`.
+
+    Format: APP-{academic_year}-{semester_code}-{sequence:05d}{suffix}
+    """
+    sequence.last_sequence += 1
+    app_id = ApplicationSequence.format_app_id(sequence.academic_year, sequence.semester, sequence.last_sequence)
     return f"{app_id}{suffix}"
+
+
+async def generate_app_id(db: AsyncSession, academic_year: int, semester) -> str:
+    """Generate one sequential application ID, committing to release the sequence lock.
+
+    Imports create many applications in one transaction: they lock the sequence once
+    and call :func:`next_app_id` per row instead.
+    """
+    sequence = await lock_application_sequence(db, academic_year, semester)
+    app_id = next_app_id(sequence)
+    await db.commit()
+    return app_id
+
+
+async def find_professors_by_nycu_ids(db: AsyncSession, nycu_ids: Collection[str]) -> Dict[str, User]:
+    """{advisor 人事代號: the professor account it names}; unmatched ids are absent."""
+    # 人事代號 is entered uppercased, but account nycu_ids may not be. users.nycu_id
+    # is unique only case-sensitively, so prefer an exact match and never let two
+    # case-variant accounts raise MultipleResultsFound mid-submit.
+    wanted = set(nycu_ids)
+    if not wanted:
+        return {}
+    stmt = (
+        select(User)
+        .where(func.upper(User.nycu_id).in_({nycu_id.upper() for nycu_id in wanted}), User.role == UserRole.professor)
+        .order_by(User.id)
+    )
+    accounts = (await db.execute(stmt)).scalars().all()
+    exact = {account.nycu_id: account for account in accounts}
+    # Reversed so the lowest id wins among case variants.
+    by_upper = {account.nycu_id.upper(): account for account in reversed(accounts)}
+    matches = {nycu_id: exact.get(nycu_id) or by_upper.get(nycu_id.upper()) for nycu_id in wanted}
+    return {nycu_id: account for nycu_id, account in matches.items() if account is not None}
 
 
 async def find_professor_by_nycu_id(db: AsyncSession, nycu_id: str) -> Optional[User]:
     """The professor account a student's advisor 人事代號 names, or None."""
-    # 人事代號 is entered uppercased, but account nycu_ids may not be. users.nycu_id
-    # is unique only case-sensitively, so prefer an exact match and never let two
-    # case-variant accounts raise MultipleResultsFound mid-submit.
-    stmt = (
-        select(User)
-        .where(func.upper(User.nycu_id) == nycu_id.upper(), User.role == UserRole.professor)
-        .order_by((User.nycu_id == nycu_id).desc(), User.id)
-        .limit(1)
-    )
-    return (await db.execute(stmt)).scalars().first()
+    return (await find_professors_by_nycu_ids(db, [nycu_id])).get(nycu_id)
 
 
 async def assign_professor_from_profile(
-    db: AsyncSession, application, user_id: int, profile: Optional[UserProfile] = None
+    db: AsyncSession,
+    application,
+    user_id: int,
+    profile: Optional[UserProfile] = None,
+    professors: Optional[Mapping[str, User]] = None,
 ) -> Optional[User]:
     """Auto-assign the reviewing professor from the student's UserProfile.
 
     Looks up UserProfile.advisor_nycu_id and matches a User with
     role=professor. Returns the professor User or None. Never overwrites
     an already-assigned professor_id. Pass `profile` when the caller has
-    already loaded it to skip the redundant SELECT.
+    already loaded it to skip the redundant SELECT, and `professors` (from
+    :func:`find_professors_by_nycu_ids`) when assigning a whole batch.
     """
     if getattr(application, "professor_id", None):
         return None
@@ -185,7 +206,9 @@ async def assign_professor_from_profile(
     if not profile or not profile.advisor_nycu_id:
         return None
 
-    professor = await find_professor_by_nycu_id(db, profile.advisor_nycu_id)
+    if professors is None:
+        professors = await find_professors_by_nycu_ids(db, [profile.advisor_nycu_id])
+    professor = professors.get(profile.advisor_nycu_id)
     if professor:
         application.professor_id = professor.id
         logger.info(
