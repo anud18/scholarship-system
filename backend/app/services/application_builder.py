@@ -202,6 +202,8 @@ async def assign_professor_from_profile(
         profile_stmt = select(UserProfile).where(UserProfile.user_id == user_id)
         profile_result = await db.execute(profile_stmt)
         profile = profile_result.scalar_one_or_none()
+        # The caller never saw this profile, so its prefetch cannot cover the advisor.
+        professors = None
 
     if not profile or not profile.advisor_nycu_id:
         return None

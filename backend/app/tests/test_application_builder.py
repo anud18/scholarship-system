@@ -177,6 +177,20 @@ async def test_assign_professor_sets_id_when_profile_matches(db):
     assert application.professor_id == professor.id
 
 
+async def test_assign_professor_ignores_prefetch_when_it_loads_the_profile_itself(db):
+    student = User(nycu_id="313554009", name="學生", role="student", user_type="student")
+    professor = User(nycu_id="P777", name="教授", role="professor", user_type="employee")
+    db.add_all([student, professor])
+    await db.flush()
+    db.add(UserProfile(user_id=student.id, advisor_nycu_id="P777"))
+    await db.flush()
+
+    application = SimpleNamespace(professor_id=None)
+    await assign_professor_from_profile(db, application, student.id, professors={})
+
+    assert application.professor_id == professor.id
+
+
 async def test_assign_professor_none_when_no_professor_account(db):
     student = User(nycu_id="313554002", name="學生乙", role="student", user_type="student")
     db.add(student)
