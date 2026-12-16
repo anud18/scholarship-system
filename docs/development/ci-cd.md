@@ -50,7 +50,7 @@ graph TD
   - Upload coverage to Codecov
 
 #### E2E Tests
-- **Dependencies**: Frontend and Backend tests must pass
+- **Dependencies**: None; runs in parallel with the Frontend and Backend tests
 - **Steps**:
   - Start full system with Docker
   - Install Playwright browsers

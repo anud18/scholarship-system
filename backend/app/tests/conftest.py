@@ -36,7 +36,6 @@ settings.database_url = TEST_DATABASE_URL_ASYNC  # Set async URL early too
 # Now import models (they will use SQLite-compatible JSON type)
 # Note: Password functions removed since system uses SSO authentication
 # from app.core.security import get_password_hash
-from app.db.base_class import Base  # Use the correct Base class that models use  # noqa: E402
 from app.db.deps import get_db  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -47,6 +46,7 @@ from app.core.deps import get_db as core_get_db  # noqa: E402
 from app.models.application import Application, ApplicationStatus  # noqa: E402
 from app.models.scholarship import ScholarshipType, SubTypeSelectionMode  # noqa: E402
 from app.models.user import User, UserRole, UserType  # noqa: E402
+from app.tests.schema_ddl import schema_scripts  # noqa: E402
 
 # Create test engines - use sync only for service tests
 test_engine_sync = create_engine(
@@ -122,31 +122,44 @@ def _no_student_api_cache(monkeypatch):
     monkeypatch.setattr(settings, "student_api_empty_retry_delay", 0.0)
 
 
+async def _run_script_async(script: str) -> None:
+    async with test_engine.connect() as conn:
+        raw_connection = await conn.get_raw_connection()
+        await raw_connection.driver_connection.executescript(script)
+
+
+def _run_script_sync(script: str) -> None:
+    with test_engine_sync.connect() as conn:
+        conn.connection.driver_connection.executescript(script)
+
+
 @pytest_asyncio.fixture(scope="function")
 async def db() -> AsyncGenerator[AsyncSession, None]:
     """Create a new database session for a test."""
     if not test_engine or not TestingSessionLocal:
         pytest.skip("Async database tests require aiosqlite")
 
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    create_script, _ = schema_scripts()
+    await _run_script_async(create_script)
 
     async with TestingSessionLocal() as session:
         yield session
 
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+    _, drop_script = schema_scripts()
+    await _run_script_async(drop_script)
 
 
 @pytest.fixture(scope="function")
 def db_sync() -> Generator[Session, None, None]:
     """Create a new sync database session for a test."""
-    Base.metadata.create_all(bind=test_engine_sync)
+    create_script, _ = schema_scripts()
+    _run_script_sync(create_script)
 
     with TestingSessionLocalSync() as session:
         yield session
 
-    Base.metadata.drop_all(bind=test_engine_sync)
+    _, drop_script = schema_scripts()
+    _run_script_sync(drop_script)
 
 
 @pytest_asyncio.fixture(scope="function")
