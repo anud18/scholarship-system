@@ -2,7 +2,6 @@
 User Profile Service for managing user profile data
 """
 
-import asyncio
 import base64
 import io
 import os
@@ -24,7 +23,7 @@ from app.schemas.user_profile import (
     UserProfileResponse,
     UserProfileUpdate,
 )
-from app.services.attachment_validation import AttachmentContentError, validate_image, validate_pdf
+from app.services.attachment_validation import AttachmentContentError, run_validation, validate_image, validate_pdf
 from app.services.minio_service import minio_service
 from app.services.pdf_merge import looks_like_pdf
 
@@ -259,7 +258,7 @@ class UserProfileService:
 
             # Type comes from the bytes, never the client Content-Type; the
             # content must also be readable by the merged PDF (issue #1514).
-            mime = await asyncio.to_thread(_validate_bank_document_content, image_data)
+            mime = await run_validation(_validate_bank_document_content, image_data)
             image = None if mime == "application/pdf" else Image.open(io.BytesIO(image_data))
 
             # Resize image if needed (only for images, not PDFs)

@@ -96,9 +96,18 @@ export function ApplicationFileUploadDialog({
           onOpenChange(false);
         }, 1500);
       } else {
+        // Keep only the failed files: re-clicking 上傳 must not re-send the
+        // ones already stored (staff uploads append, so they would duplicate).
+        const failedIndexes = new Set(failures.map((failure) => failure.index));
+        setFiles(files.filter((_, index) => failedIndexes.has(index)));
+        if (failedIndexes.size < files.length) {
+          onUploadComplete();
+        }
         setUploadStatus("error");
         setUploadMessage(
-          `${t("form_dialog.partial_upload_failed")}：${failures.join("；")}`
+          `${t("form_dialog.partial_upload_failed")}：${failures
+            .map((failure) => failure.message)
+            .join("；")}`
         );
       }
     } catch (err: unknown) {

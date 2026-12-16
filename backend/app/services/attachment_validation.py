@@ -4,22 +4,24 @@ Uploads used to be checked by filename extension only, so password-protected
 PDFs, non-PDF files named ``.pdf`` and truncated JPGs were accepted and only
 surfaced as placeholder pages in the 申請資料合併檔 — after the deadline.
 
-The PDF and image checks run the exact routines ``pdf_merge`` renders with,
-so an accepted PDF/JPG/PNG is one the merged PDF can include. Word files are
-never rendered inline; for them only the container signature is checked.
+The PDF and image checks run the routines ``pdf_merge`` renders with
+(PDF normalization, image decode within the pixel budget), so an accepted
+PDF/JPG/PNG is one the merged PDF can include. Word files are never rendered
+inline, so their content is not checked.
 
 Validation inspects bytes only — the client-sent Content-Type is never trusted.
 """
 
+import asyncio
 import io
 import logging
 from functools import partial
-from typing import Callable, Dict, FrozenSet
+from typing import Callable, Dict, FrozenSet, TypeVar
 
 from PIL import Image
 from pypdf import PasswordType, PdfReader
 
-from app.services.pdf_merge import ImageTooLargeError, image_page, looks_like_pdf, normalize_pdf
+from app.services.pdf_merge import ImageTooLargeError, decode_image, looks_like_pdf, normalize_pdf
 
 logger = logging.getLogger(__name__)
 
@@ -29,14 +31,19 @@ MSG_PDF_PASSWORD = "PDF 有設定開啟密碼，請移除密碼後再上傳"
 MSG_PDF_CORRUPT = "PDF 檔案損毀或無法讀取，請重新產生 PDF 後再上傳"
 MSG_IMAGE_INVALID = "圖片檔案損毀或格式不符，請重新上傳"
 MSG_IMAGE_TOO_LARGE = "圖片尺寸過大，請縮小解析度後再上傳"
-MSG_WORD_INVALID = "檔案內容不是 Word 文件（.doc/.docx），請確認檔案格式後重新上傳"
 
 # Pillow reports multi-picture phone/camera JPEGs as MPO; they are JPEG files.
 JPEG_FORMATS: FrozenSet[str] = frozenset({"JPEG", "MPO"})
 PNG_FORMATS: FrozenSet[str] = frozenset({"PNG"})
 
-_OLE_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # legacy .doc (OLE2 compound file)
-_ZIP_SIGNATURE = b"PK\x03\x04"  # .docx (OOXML zip container)
+# Each check fully parses/decodes the upload — an image near the pixel budget
+# is ~150 MB decoded, a large PDF seconds of GIL-bound pypdf work. Capping
+# concurrent checks bounds memory and keeps the default thread pool free for
+# other requests when many students upload right before a deadline.
+MAX_CONCURRENT_VALIDATIONS = 2
+_validation_slots = asyncio.Semaphore(MAX_CONCURRENT_VALIDATIONS)
+
+T = TypeVar("T")
 
 
 class AttachmentContentError(ValueError):
@@ -75,8 +82,8 @@ def validate_pdf(content: bytes) -> None:
 
 
 def validate_image(content: bytes, allowed_formats: FrozenSet[str]) -> str:
-    """Accept an image only if its real format is allowed and pdf_merge can
-    fully decode and place it. Returns the detected PIL format name."""
+    """Accept an image only if its real format is allowed and it fully decodes
+    within pdf_merge's pixel budget. Returns the detected PIL format name."""
     try:
         with Image.open(io.BytesIO(content)) as probe:
             detected_format = probe.format
@@ -86,7 +93,7 @@ def validate_image(content: bytes, allowed_formats: FrozenSet[str]) -> str:
     if detected_format not in allowed_formats:
         raise AttachmentContentError(MSG_IMAGE_INVALID)
     try:
-        image_page(content)
+        decode_image(content)
     except ImageTooLargeError as exc:
         raise AttachmentContentError(MSG_IMAGE_TOO_LARGE) from exc
     except Exception as exc:
@@ -95,9 +102,9 @@ def validate_image(content: bytes, allowed_formats: FrozenSet[str]) -> str:
     return detected_format
 
 
-def validate_word(content: bytes) -> None:
-    if not (content.startswith(_OLE_SIGNATURE) or content.startswith(_ZIP_SIGNATURE)):
-        raise AttachmentContentError(MSG_WORD_INVALID)
+def _accept_without_content_check(content: bytes) -> None:
+    """Word files never go into the merged PDF and come in several real-world
+    containers (OLE2, OOXML, RTF/HTML saved as .doc), so nothing is checked."""
 
 
 _VALIDATORS: Dict[str, Callable[[bytes], object]] = {
@@ -105,8 +112,8 @@ _VALIDATORS: Dict[str, Callable[[bytes], object]] = {
     "jpg": partial(validate_image, allowed_formats=JPEG_FORMATS),
     "jpeg": partial(validate_image, allowed_formats=JPEG_FORMATS),
     "png": partial(validate_image, allowed_formats=PNG_FORMATS),
-    "doc": validate_word,
-    "docx": validate_word,
+    "doc": _accept_without_content_check,
+    "docx": _accept_without_content_check,
 }
 
 
@@ -123,3 +130,10 @@ def validate_attachment_content(content: bytes, extension: str) -> None:
     if validator is None:
         raise ValueError(f"no content validation rule for extension {extension!r}")
     validator(content)
+
+
+async def run_validation(func: Callable[..., T], *args) -> T:
+    """Run a CPU-bound validation off the event loop, at most
+    MAX_CONCURRENT_VALIDATIONS at a time."""
+    async with _validation_slots:
+        return await asyncio.to_thread(func, *args)

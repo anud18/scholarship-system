@@ -3,7 +3,6 @@ MinIO storage service for roster file management
 MinIO文件儲存服務
 """
 
-import asyncio
 import hashlib
 import io
 import logging
@@ -21,7 +20,7 @@ from app.core.config import settings
 from app.core.exceptions import FileStorageError
 from app.core.metrics import file_uploads_total
 from app.core.path_security import secure_filename
-from app.services.attachment_validation import AttachmentContentError, validate_attachment_content
+from app.services.attachment_validation import AttachmentContentError, run_validation, validate_attachment_content
 
 logger = logging.getLogger(__name__)
 
@@ -207,9 +206,9 @@ class MinIOService:
                 raise HTTPException(status_code=415, detail="Invalid file type")
 
             # Content must match the extension and be readable by the merged
-            # PDF (issue #1514). CPU-bound for large PDFs, so off the loop.
+            # PDF (issue #1514).
             try:
-                await asyncio.to_thread(validate_attachment_content, content, file_extension)
+                await run_validation(validate_attachment_content, content, file_extension)
             except AttachmentContentError as e:
                 raise HTTPException(status_code=400, detail=e.user_message) from e
 

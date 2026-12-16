@@ -188,14 +188,22 @@ def _strip_active_content(writer: PdfWriter) -> None:
         page[NameObject("/Annots")] = kept
 
 
-def image_page(content: bytes) -> bytes:
-    """Place a JPEG/PNG on a single A4 page, scaled to fit, aspect kept."""
+def decode_image(content: bytes) -> Image.Image:
+    """Fully decode an image within the pixel budget; corrupt or truncated
+    files raise here. Upload validation stops at this step — the A4 render
+    below costs several more full-size copies and adds no readability check."""
     img = Image.open(io.BytesIO(content))
     if img.width * img.height > _MAX_IMAGE_PIXELS:
         # Header-declared dimensions; checked BEFORE load() so a small file
         # declaring enormous dimensions never allocates the decoded buffer.
         raise ImageTooLargeError(f"{img.width}x{img.height} exceeds {_MAX_IMAGE_PIXELS} pixels")
-    img.load()  # force full decode so corrupt files fail here
+    img.load()
+    return img
+
+
+def image_page(content: bytes) -> bytes:
+    """Place a JPEG/PNG on a single A4 page, scaled to fit, aspect kept."""
+    img = decode_image(content)
     img = ImageOps.exif_transpose(img)  # honor phone-camera Orientation tags
 
     # Flatten transparency onto white; normalize exotic modes to RGB.

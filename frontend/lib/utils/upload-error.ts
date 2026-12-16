@@ -13,21 +13,27 @@ interface UploadResult {
   message?: string;
 }
 
+export interface UploadFailure {
+  index: number;
+  message: string;
+}
+
 /**
- * Per-file failure messages for a batch of parallel uploads. API calls
- * resolve with `success: false` on HTTP errors instead of rejecting, so a
- * fulfilled promise is not by itself a successful upload.
+ * Per-file failures for a batch of parallel uploads, keyed by the file's
+ * index. API calls resolve with `success: false` on HTTP errors instead of
+ * rejecting, so a fulfilled promise is not by itself a successful upload.
  */
 export function collectUploadFailures(
   fileNames: string[],
   results: PromiseSettledResult<UploadResult>[]
-): string[] {
+): UploadFailure[] {
   return results.flatMap((result, index) => {
     if (result.status === "rejected") {
-      return [uploadErrorWithFileName(fileNames[index], result.reason).message];
+      return [{ index, message: uploadErrorWithFileName(fileNames[index], result.reason).message }];
     }
     if (!result.value.success) {
-      return [uploadErrorWithFileName(fileNames[index], result.value.message ?? "").message];
+      const reason = result.value.message ?? "";
+      return [{ index, message: uploadErrorWithFileName(fileNames[index], reason).message }];
     }
     return [];
   });

@@ -36,8 +36,8 @@ describe("collectUploadFailures", () => {
     );
 
     expect(failures).toEqual([
-      "locked.pdf：PDF 有設定開啟密碼，請移除密碼後再上傳",
-      "broken.jpg：網路錯誤",
+      { index: 1, message: "locked.pdf：PDF 有設定開啟密碼，請移除密碼後再上傳" },
+      { index: 2, message: "broken.jpg：網路錯誤" },
     ]);
   });
 

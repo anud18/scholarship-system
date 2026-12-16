@@ -6,12 +6,16 @@ bytes named .pdf, PDFs with an open password, truncated JPGs — are rejected
 with a zh-TW message at upload instead of becoming placeholder pages later.
 """
 
+import asyncio
 import io
+import threading
+import time
 
 import pytest
 from PIL import Image
 from pypdf import PdfWriter
 
+from app.services import attachment_validation
 from app.services.attachment_validation import (
     MSG_EMPTY,
     MSG_IMAGE_INVALID,
@@ -19,8 +23,8 @@ from app.services.attachment_validation import (
     MSG_NOT_PDF,
     MSG_PDF_CORRUPT,
     MSG_PDF_PASSWORD,
-    MSG_WORD_INVALID,
     AttachmentContentError,
+    run_validation,
     validate_attachment_content,
     validate_image,
 )
@@ -104,20 +108,31 @@ class TestImage:
         monkeypatch.setattr("app.services.pdf_merge._MAX_IMAGE_PIXELS", 1000)
         assert _rejection(_image("PNG", size=(100, 100)), "png") == MSG_IMAGE_TOO_LARGE
 
+    def test_image_check_does_not_render_a_pdf_page(self, monkeypatch):
+        # The A4 render costs several full-size copies; validation must stop
+        # at the decode (code review: ~436 MB peak for a 7000x7000 JPEG).
+        def fail_render(*args, **kwargs):
+            raise AssertionError("the A4 page render must not run during upload validation")
+
+        # exif_transpose is the first step after decode in pdf_merge.image_page.
+        monkeypatch.setattr("app.services.pdf_merge.ImageOps.exif_transpose", fail_render)
+        validate_attachment_content(_image("JPEG"), "jpg")
+
     def test_validate_image_returns_detected_format(self):
         webp = _image("WEBP")
         assert validate_image(webp, frozenset({"WEBP"})) == "WEBP"
 
 
 class TestWord:
-    def test_docx_zip_signature_accepted(self):
-        validate_attachment_content(b"PK\x03\x04" + b"\x00" * 100, "docx")
-
-    def test_doc_ole_signature_accepted(self):
-        validate_attachment_content(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 100, "doc")
-
-    def test_pdf_named_docx_rejected(self):
-        assert _rejection(_pdf(), "docx") == MSG_WORD_INVALID
+    @pytest.mark.parametrize(
+        "content",
+        [b"PK\x03\x04" + b"\x00" * 100, "{\\rtf1\\ansi 投保證明}".encode(), "<html><body>證明</body></html>".encode()],
+    )
+    @pytest.mark.parametrize("extension", ["doc", "docx"])
+    def test_word_content_not_checked(self, content, extension):
+        # Word files never enter the merged PDF; RTF/HTML saved as .doc by
+        # external systems open fine in Word and must not block submission.
+        validate_attachment_content(content, extension)
 
 
 def test_empty_content_rejected():
@@ -134,3 +149,24 @@ def test_extension_without_rule_raises_config_error():
 def test_rejection_is_a_value_error():
     # Endpoints that map ValueError to 400 surface the zh-TW message as is.
     assert issubclass(AttachmentContentError, ValueError)
+
+
+@pytest.mark.asyncio
+async def test_run_validation_caps_concurrent_checks(monkeypatch):
+    monkeypatch.setattr(attachment_validation, "_validation_slots", asyncio.Semaphore(2))
+    active = 0
+    peak = 0
+    lock = threading.Lock()
+
+    def slow_check():
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.05)
+        with lock:
+            active -= 1
+
+    await asyncio.gather(*(run_validation(slow_check) for _ in range(6)))
+
+    assert peak == 2
