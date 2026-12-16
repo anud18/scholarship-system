@@ -146,7 +146,7 @@ When adding new type assertions:
 Run the full test suite to verify type safety:
 
 ```bash
-bun run type-check  # TypeScript compilation
+bun run type-check  # TypeScript 7 (native); `typescript` stays on 5 for next build / eslint / openapi-typescript
 bun run test            # All 377 tests
 bun run lint        # ESLint validation
 ```

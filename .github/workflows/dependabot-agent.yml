@@ -149,7 +149,7 @@ jobs:
                newer version that is clean).
                - pip: edit BOTH `backend/requirements.txt` and `backend/pyproject.toml`, keep them in sync.
                - npm: edit `frontend/package.json` (overrides if transitive) and refresh `bun.lock`.
-            4. Verify: frontend -> `bun audit --audit-level=moderate`, `bunx tsc --noEmit`, `bun run lint`, `bun run test`;
+            4. Verify: frontend -> `bun audit --audit-level=moderate`, `bun run type-check`, `bun run lint`, `bun run test`;
                backend -> pytest for the modules that import the package.
             5. If verification passes, open a PR: title `fix: bump <package> to <version> (Dependabot)`,
                body with `Closes #<issue>`, the advisories fixed and the checks you ran.

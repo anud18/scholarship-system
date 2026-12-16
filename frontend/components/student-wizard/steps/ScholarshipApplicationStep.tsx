@@ -1042,7 +1042,7 @@ export function ScholarshipApplicationStep({
     const editingMatchesSelection =
       editingApplication?.scholarship_type === selectedScholarship?.code;
     return (
-      (editingMatchesSelection ? (editingApplication?.id ?? null) : null) ??
+      (editingMatchesSelection ? editingApplication?.id : null) ??
       savedApplicationIdRef.current
     );
   };

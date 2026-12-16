@@ -23,7 +23,7 @@
     "test:debug": "node --inspect-brk node_modules/.bin/jest --runInBand",
     "test:api": "node test-api-connection.js",
     "dev:safe": "bun run test:api && bun run dev",
-    "type-check": "tsc --noEmit --skipLibCheck",
+    "type-check": "node node_modules/typescript-7/bin/tsc --noEmit --skipLibCheck",
     "api:generate": "openapi-typescript http://localhost:8000/api/v1/openapi.json -o ./lib/api/generated/schema.d.ts",
     "api:watch": "openapi-typescript http://localhost:8000/api/v1/openapi.json -o ./lib/api/generated/schema.d.ts --watch",
     "email:dev": "email dev --dir ./emails",
@@ -125,6 +125,7 @@
     "tailwindcss": "^3.4.17",
     "ts-jest": "^29.1.0",
     "typescript": "^5",
+    "typescript-7": "npm:typescript@^7.0.2",
     "whatwg-fetch": "^3.6.20"
   },
   "overrides": {
