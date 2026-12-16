@@ -74,6 +74,7 @@ import {
 import { calculateFormProgress } from "@/lib/utils/application-progress";
 import { PROFILE_OWNED_FIELD_SOURCES } from "@/lib/utils/profile-owned-fields";
 import { uppercaseInputValue } from "@/lib/utils/uppercase-input";
+import { uploadErrorWithFileName } from "@/lib/utils/upload-error";
 import { useApplications } from "@/hooks/use-applications";
 import { useStudentProfile } from "@/hooks/use-student-profile";
 import {
@@ -1005,9 +1006,13 @@ export function ScholarshipApplicationStep({
       for (const file of files) {
         const pendingFile = file as FileWithUploadedFlag;
         if (pendingFile.isUploaded) continue;
-        await uploadDocument(applicationId, file, docType, {
-          refreshList: false,
-        });
+        try {
+          await uploadDocument(applicationId, file, docType, {
+            refreshList: false,
+          });
+        } catch (error: unknown) {
+          throw uploadErrorWithFileName(file.name, error);
+        }
         pendingFile.isUploaded = true;
         uploadedCount += 1;
       }

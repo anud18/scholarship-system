@@ -1,3 +1,4 @@
+import io
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -5,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 from minio.commonconfig import CopySource
 from minio.error import S3Error
+from pypdf import PdfWriter
 
 from app.services.minio_service import MinIOService
 
@@ -25,6 +27,18 @@ def _make_settings(**overrides):
     data = BASE_CONFIG.copy()
     data.update(overrides)
     return SimpleNamespace(**data)
+
+
+def _tiny_pdf() -> bytes:
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+# Upload content is validated (issue #1514), so .pdf uploads need real PDF bytes.
+PDF = _tiny_pdf()
 
 
 def _build_upload_file(filename: str, content: bytes, content_type: str = "application/pdf"):
@@ -59,14 +73,14 @@ def minio_service(monkeypatch):
 async def test_upload_file_success(minio_service, monkeypatch):
     monkeypatch.setattr("app.services.minio_service.settings", _make_settings())
 
-    upload = _build_upload_file("transcript.pdf", b"fake-bytes")
+    upload = _build_upload_file("transcript.pdf", PDF)
     minio_service.client.put_object.return_value = None
 
     object_name, size = await MinIOService.upload_file(minio_service, upload, application_id=1, file_type="doc")
 
     assert object_name.startswith("applications/1/documents/")
     assert object_name.endswith(".pdf")
-    assert size == len(b"fake-bytes")
+    assert size == len(PDF)
     minio_service.client.put_object.assert_called_once()
 
 
@@ -118,14 +132,14 @@ async def test_upload_file_chinese_filename_keeps_extension(minio_service, monke
     the extension check used to strip it to "pdf" and 415 the upload."""
     monkeypatch.setattr("app.services.minio_service.settings", _make_settings())
 
-    upload = _build_upload_file("勞保加保證明.pdf", b"data")
+    upload = _build_upload_file("勞保加保證明.pdf", PDF)
     minio_service.client.put_object.return_value = None
 
     object_name, size = await MinIOService.upload_file(minio_service, upload, application_id=1, file_type="doc")
 
     assert object_name.startswith("applications/1/documents/")
     assert object_name.endswith("unnamed_file.pdf")
-    assert size == len(b"data")
+    assert size == len(PDF)
     minio_service.client.put_object.assert_called_once()
 
 
@@ -136,7 +150,7 @@ async def test_upload_file_trailing_space_in_filename_accepted(minio_service, mo
     sanitize-first, so the fix must not regress that."""
     monkeypatch.setattr("app.services.minio_service.settings", _make_settings())
 
-    upload = _build_upload_file("report.pdf ", b"data")
+    upload = _build_upload_file("report.pdf ", PDF)
     minio_service.client.put_object.return_value = None
 
     object_name, _ = await MinIOService.upload_file(minio_service, upload, application_id=1, file_type="doc")
@@ -152,10 +166,10 @@ async def test_upload_file_object_names_unique_within_same_second(minio_service,
     minio_service.client.put_object.return_value = None
 
     name1, _ = await MinIOService.upload_file(
-        minio_service, _build_upload_file("勞保加保證明.pdf", b"a"), application_id=1, file_type="doc"
+        minio_service, _build_upload_file("勞保加保證明.pdf", PDF), application_id=1, file_type="doc"
     )
     name2, _ = await MinIOService.upload_file(
-        minio_service, _build_upload_file("存摺封面.pdf", b"b"), application_id=1, file_type="doc"
+        minio_service, _build_upload_file("存摺封面.pdf", PDF), application_id=1, file_type="doc"
     )
 
     assert name1 != name2
@@ -176,10 +190,52 @@ async def test_upload_file_no_extension_rejected(minio_service, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "filename,content,expected_detail",
+    [
+        ("proof.pdf", b"not a pdf at all", "內容不是 PDF"),
+        ("scan.jpg", b"\xff\xd8\xff\xe0 truncated", "圖片檔案損毀"),
+    ],
+)
+async def test_upload_file_rejects_unreadable_content(minio_service, monkeypatch, filename, content, expected_detail):
+    """Issue #1514: content that doesn't match its extension is a 400 with a
+    zh-TW message, and nothing is written to MinIO."""
+    monkeypatch.setattr("app.services.minio_service.settings", _make_settings())
+
+    with pytest.raises(HTTPException) as exc:
+        await MinIOService.upload_file(
+            minio_service, _build_upload_file(filename, content), application_id=1, file_type="doc"
+        )
+
+    assert exc.value.status_code == 400
+    assert expected_detail in exc.value.detail
+    minio_service.client.put_object.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_upload_file_password_pdf_rejected(minio_service, monkeypatch):
+    monkeypatch.setattr("app.services.minio_service.settings", _make_settings())
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.encrypt(user_password="secret")
+    buf = io.BytesIO()
+    writer.write(buf)
+
+    with pytest.raises(HTTPException) as exc:
+        await MinIOService.upload_file(
+            minio_service, _build_upload_file("投退保紀錄.pdf", buf.getvalue()), application_id=1, file_type="doc"
+        )
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "PDF 有設定開啟密碼，請移除密碼後再上傳"
+    minio_service.client.put_object.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_upload_file_s3_error(minio_service, monkeypatch):
     monkeypatch.setattr("app.services.minio_service.settings", _make_settings())
 
-    upload = _build_upload_file("doc.pdf", b"data")
+    upload = _build_upload_file("doc.pdf", PDF)
     minio_service.client.put_object.side_effect = S3Error(
         "code", "msg", "resource", "request_id", "host_id", "response"
     )
@@ -260,7 +316,7 @@ def test_clone_file_to_application_raises_on_copy_failure(minio_service, monkeyp
 async def test_upload_file_unexpected_error(minio_service, monkeypatch):
     monkeypatch.setattr("app.services.minio_service.settings", _make_settings())
 
-    upload = _build_upload_file("doc.pdf", b"data")
+    upload = _build_upload_file("doc.pdf", PDF)
     minio_service.client.put_object.side_effect = ValueError("boom")
 
     with pytest.raises(HTTPException) as exc:

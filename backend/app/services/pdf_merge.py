@@ -40,8 +40,9 @@ logger = logging.getLogger(__name__)
 
 _PAGE_MARGIN = 15 * mm
 
-# Decompression-bomb budget. Upload validation only checks extension and byte
-# size, so a tiny PNG can declare huge dimensions; refuse to decode anything
+# Decompression-bomb budget: a tiny PNG can declare huge dimensions (files
+# uploaded before attachment_validation existed were never decoded), so refuse
+# to decode anything
 # above this many pixels (~A4 at 600dpi is ~35M). Deliberately below Pillow's
 # own warning threshold so we fail deterministically, not via warnings.
 _MAX_IMAGE_PIXELS = 50_000_000
@@ -92,22 +93,23 @@ def _render_item(item: MergeItem, heading: str) -> bytes:
     """Render one document's own pages as PDF bytes, degrading to a
     placeholder page on any unreadable/unsupported content.
 
-    Content detection is magic-bytes-first: upload validation only checks the
-    filename extension, so an image saved under a .pdf name must still land in
-    the image path instead of a misleading unreadable-PDF placeholder.
+    Content detection is magic-bytes-first: files uploaded before
+    attachment_validation existed were only extension-checked, so an image
+    saved under a .pdf name must still land in the image path instead of a
+    misleading unreadable-PDF placeholder.
     """
     if item.content is None:
         return _placeholder_page(heading, item.error or "此文件無法納入合併檔（未知錯誤）")
 
-    if _looks_like_pdf(item.content):
+    if looks_like_pdf(item.content):
         try:
-            return _normalize_pdf(item.content)
+            return normalize_pdf(item.content)
         except Exception:
             logger.warning("merged-pdf: unreadable PDF %s", item.filename, exc_info=True)
             return _placeholder_page(heading, "PDF 檔案無法讀取（可能已加密或損毀），請開啟資料夾內的原始檔案。")
 
     try:
-        return _image_page(item.content)
+        return image_page(item.content)
     except ImageTooLargeError:
         logger.warning("merged-pdf: image too large to merge %s", item.filename)
         return _placeholder_page(heading, "圖片尺寸過大，無法合併，請開啟資料夾內的原始檔案。")
@@ -118,13 +120,13 @@ def _render_item(item: MergeItem, heading: str) -> bytes:
         )
 
 
-def _looks_like_pdf(content: bytes) -> bool:
+def looks_like_pdf(content: bytes) -> bool:
     """PDF magic within the first KB (readers tolerate leading junk); bounded
     slice so a 10MB upload is never copied just to inspect its header."""
     return b"%PDF-" in content[:1024]
 
 
-def _normalize_pdf(content: bytes) -> bytes:
+def normalize_pdf(content: bytes) -> bytes:
     """Re-serialize an uploaded PDF so the outer merge only ever appends PDFs
     pypdf fully parsed: unlocks owner-password-only encryption, keeps the
     document /AcroForm (filled form fields stay visible), and strips
@@ -186,14 +188,22 @@ def _strip_active_content(writer: PdfWriter) -> None:
         page[NameObject("/Annots")] = kept
 
 
-def _image_page(content: bytes) -> bytes:
-    """Place a JPEG/PNG on a single A4 page, scaled to fit, aspect kept."""
+def decode_image(content: bytes) -> Image.Image:
+    """Fully decode an image within the pixel budget; corrupt or truncated
+    files raise here. Upload validation stops at this step — the A4 render
+    below costs several more full-size copies and adds no readability check."""
     img = Image.open(io.BytesIO(content))
     if img.width * img.height > _MAX_IMAGE_PIXELS:
         # Header-declared dimensions; checked BEFORE load() so a small file
         # declaring enormous dimensions never allocates the decoded buffer.
         raise ImageTooLargeError(f"{img.width}x{img.height} exceeds {_MAX_IMAGE_PIXELS} pixels")
-    img.load()  # force full decode so corrupt files fail here
+    img.load()
+    return img
+
+
+def image_page(content: bytes) -> bytes:
+    """Place a JPEG/PNG on a single A4 page, scaled to fit, aspect kept."""
+    img = decode_image(content)
     img = ImageOps.exif_transpose(img)  # honor phone-camera Orientation tags
 
     # Flatten transparency onto white; normalize exotic modes to RGB.

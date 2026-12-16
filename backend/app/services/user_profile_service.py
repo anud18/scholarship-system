@@ -23,7 +23,23 @@ from app.schemas.user_profile import (
     UserProfileResponse,
     UserProfileUpdate,
 )
+from app.services.attachment_validation import AttachmentContentError, run_validation, validate_image, validate_pdf
 from app.services.minio_service import minio_service
+from app.services.pdf_merge import looks_like_pdf
+
+_BANK_IMAGE_MIME = {"JPEG": "image/jpeg", "MPO": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
+
+
+def _validate_bank_document_content(content: bytes) -> str:
+    """Validate a 存摺封面 upload by its bytes; return its real MIME type.
+
+    Raises AttachmentContentError (zh-TW message) for unreadable content.
+    """
+    if looks_like_pdf(content):
+        validate_pdf(content)
+        return "application/pdf"
+    detected_format = validate_image(content, frozenset(_BANK_IMAGE_MIME))
+    return _BANK_IMAGE_MIME[detected_format]
 
 
 class UserProfileService:
@@ -240,25 +256,10 @@ class UserProfileService:
             if len(image_data) > self.MAX_FILE_SIZE:
                 raise ValueError(f"File too large. Maximum size is {self.MAX_FILE_SIZE / 1024 / 1024:.1f}MB")
 
-            # Validate image using PIL
-            try:
-                image = Image.open(io.BytesIO(image_data))
-                format_to_mime = {
-                    "JPEG": "image/jpeg",
-                    "PNG": "image/png",
-                    "WEBP": "image/webp",
-                    "PDF": "application/pdf",
-                }
-                mime = format_to_mime.get(image.format, document_upload.content_type)
-            except Exception:
-                # If PIL can't open it, it might be a PDF or other supported document type
-                mime = document_upload.content_type
-                image = None
-
-            # Validate MIME type
-            allowed_types = list(self.ALLOWED_MIME_TYPES.keys()) + ["application/pdf"]
-            if mime not in allowed_types:
-                raise ValueError(f"Invalid file type: {mime}. Allowed types: {', '.join(allowed_types)}")
+            # Type comes from the bytes, never the client Content-Type; the
+            # content must also be readable by the merged PDF (issue #1514).
+            mime = await run_validation(_validate_bank_document_content, image_data)
+            image = None if mime == "application/pdf" else Image.open(io.BytesIO(image_data))
 
             # Resize image if needed (only for images, not PDFs)
             if image and (image.size[0] > self.MAX_IMAGE_SIZE[0] or image.size[1] > self.MAX_IMAGE_SIZE[1]):
@@ -319,6 +320,8 @@ class UserProfileService:
 
             return profile.bank_document_photo_url
 
+        except AttachmentContentError:
+            raise
         except Exception as e:
             raise ValueError("Failed to upload bank document") from e
 
