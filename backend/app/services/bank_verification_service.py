@@ -17,8 +17,8 @@ from app.models.payment_roster import PaymentRosterItem
 from app.models.student_bank_account import StudentBankAccount
 from app.services.ocr_service import get_ocr_service
 from app.utils.bank_account_fields import (
-    BANK_ACCOUNT_FIELD_KEYS,
     BANK_ACCOUNT_FIELD_LOOKUP,
+    bank_account_source_key,
     normalize_account_number,
     validate_postal_account_format,
 )
@@ -547,8 +547,11 @@ class BankVerificationService:
             # any overwrite. submitted_form_data is the submission snapshot —
             # silently rewriting it destroys「學生當時實際填了什麼」.
             def _field_value(key: str):
-                field = (application.submitted_form_data or {}).get("fields", {}).get(key)
-                return field.get("value") if isinstance(field, dict) else None
+                form_data = application.submitted_form_data or {}
+                field = form_data.get("fields", {}).get(key)
+                if isinstance(field, dict):
+                    return field.get("value")
+                return form_data.get(key)  # legacy flat form data
 
             prior_bank_fields = {
                 key: _field_value(key)
@@ -557,7 +560,6 @@ class BankVerificationService:
             }
 
             # Track what was updated
-            account_number_updated = False
             account_holder_updated = False
 
             # Validate account number format if provided
@@ -566,24 +568,20 @@ class BankVerificationService:
                 if not is_valid:
                     raise ValueError(f"帳號格式驗證失敗: {error_message}")
 
-            # Update account number if corrected
+            # Update account number if corrected: write the key the readers pick
+            # (nested or a legacy flat copy), nested so it wins over the flat value.
             if account_number_corrected:
-                # Correct the field the readers pick, in their priority order
-                for key in BANK_ACCOUNT_FIELD_KEYS:
-                    if key in updated_form_data["fields"]:
-                        updated_form_data["fields"][key]["value"] = account_number_corrected
-                        account_number_updated = True
-                        break
-
-                # If no existing field found, create a new one
-                if not account_number_updated:
-                    updated_form_data["fields"]["postal_account"] = {
-                        "field_id": "postal_account",
+                target_key = bank_account_source_key(updated_form_data) or "postal_account"
+                entry = updated_form_data["fields"].get(target_key)
+                if isinstance(entry, dict):
+                    entry["value"] = account_number_corrected
+                else:
+                    updated_form_data["fields"][target_key] = {
+                        "field_id": target_key,
                         "field_type": "text",
                         "value": account_number_corrected,
                         "required": True,
                     }
-                    account_number_updated = True
 
             # Update account holder if corrected
             if account_holder_corrected:

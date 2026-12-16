@@ -22,6 +22,22 @@ BANK_ACCOUNT_FIELD_LOOKUP = (*BANK_ACCOUNT_FIELD_KEYS, "帳戶號碼", "帳號",
 POSTAL_ACCOUNT_DIGITS = 14
 
 
+def _key_value(form_data: Mapping[str, Any], key: str) -> Any:
+    entry = (form_data.get("fields") or {}).get(key)
+    nested = entry.get("value") if isinstance(entry, Mapping) else None
+    return nested or form_data.get(key)
+
+
+def bank_account_source_key(form_data: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """The lookup key `submitted_bank_account` reads the 郵局帳號 from, None when there is none.
+
+    A correction must be written to `fields[<this key>]`: a nested entry wins
+    over the flat copy of the same key, so that is what every reader then sees.
+    """
+    form_data = form_data or {}
+    return next((key for key in BANK_ACCOUNT_FIELD_LOOKUP if _key_value(form_data, key)), None)
+
+
 def submitted_bank_account(form_data: Optional[Mapping[str, Any]]) -> str:
     """The 郵局帳號 a roster item snapshots from `submitted_form_data`, "" when there is none.
 
@@ -29,15 +45,8 @@ def submitted_bank_account(form_data: Optional[Mapping[str, Any]]) -> str:
     nested entry wins over its flat copy, and an empty key falls through to the
     next one.
     """
-    form_data = form_data or {}
-    fields = form_data.get("fields") or {}
-    for key in BANK_ACCOUNT_FIELD_LOOKUP:
-        entry = fields.get(key)
-        nested = entry.get("value") if isinstance(entry, Mapping) else None
-        value = nested or form_data.get(key)
-        if value:
-            return str(value)
-    return ""
+    key = bank_account_source_key(form_data)
+    return str(_key_value(form_data, key)) if key else ""
 
 
 def normalize_account_number(account: str) -> str:
