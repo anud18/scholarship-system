@@ -42,9 +42,15 @@ _ZIP_SIGNATURE = b"PK\x03\x04"  # .docx (OOXML zip container)
 class AttachmentContentError(ValueError):
     """Upload content is unreadable or does not match its extension.
 
-    ``str(exc)`` is the zh-TW message shown to the uploader. Subclasses
-    ValueError so callers that map ValueError to HTTP 400 surface it as is.
+    ``user_message`` is always one of the static zh-TW MSG_* strings above,
+    never library error text, so it is safe to return to the uploader.
+    Subclasses ValueError so callers that map ValueError to HTTP 400 surface
+    it as is.
     """
+
+    def __init__(self, user_message: str):
+        super().__init__(user_message)
+        self.user_message = user_message
 
 
 def validate_pdf(content: bytes) -> None:

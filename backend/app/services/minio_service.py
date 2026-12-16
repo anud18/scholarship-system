@@ -211,7 +211,7 @@ class MinIOService:
             try:
                 await asyncio.to_thread(validate_attachment_content, content, file_extension)
             except AttachmentContentError as e:
-                raise HTTPException(status_code=400, detail=str(e)) from e
+                raise HTTPException(status_code=400, detail=e.user_message) from e
 
             # Sanitize the stem (a fully non-ASCII stem falls back to
             # "unnamed_file") and re-attach the validated extension.

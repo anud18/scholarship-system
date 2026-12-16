@@ -13,6 +13,7 @@
 
 import asyncio
 import io
+import os
 import zipfile
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -21,6 +22,8 @@ from urllib.parse import unquote
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from PIL import Image
+from pypdf import PdfWriter
 
 from app.services.export_package_service import _sanitize_filename, _unique_zip_path, _uploaded_file_name
 from app.services.minio_service import MinIOService
@@ -45,13 +48,34 @@ EXT_CASE = st.sampled_from(ALLOWED).flatmap(lambda e: st.sampled_from([e, e.uppe
 TRAILING = st.sampled_from(["", " ", ".", ". ", "  "])
 
 
+def _pdf_bytes():
+    writer = PdfWriter()
+    writer.add_blank_page(width=10, height=10)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def _image_bytes(fmt):
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(buf, fmt)
+    return buf.getvalue()
+
+
+# Upload content is validated against the extension (#1514); these properties
+# are about names, so each allowed extension gets real, matching bytes.
+CONTENT_BY_EXT = {"pdf": _pdf_bytes(), "jpg": _image_bytes("JPEG"), "png": _image_bytes("PNG")}
+
+
 class _Upload:
     def __init__(self, filename):
         self.filename = filename
         self.content_type = "application/octet-stream"
+        ext = os.path.splitext(filename.strip().rstrip(". "))[1][1:].lower()
+        self._content = CONTENT_BY_EXT.get(ext, b"bytes")
 
     async def read(self):
-        return b"bytes"
+        return self._content
 
 
 def _upload(filename):
