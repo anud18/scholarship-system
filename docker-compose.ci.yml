@@ -26,6 +26,7 @@ services:
     image: node:22-bookworm-slim
     build: !reset null
     working_dir: /app
+    command: 'false'
     volumes: !override
       - ./frontend:/app
     # Start compiling while the backend is still booting.
