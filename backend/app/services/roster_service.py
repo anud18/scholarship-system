@@ -6,7 +6,7 @@ Roster service core logic for scholarship payment roster generation
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Collection, Dict, List, Mapping, Optional
 
 from sqlalchemy import and_, case as sa_case, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -84,6 +84,27 @@ class PreservedItemState:
     was_included: bool
     exclusion_reason: Optional[str]
     review_fields: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class RankingItemLookup:
+    """Ranking rows `_create_roster_item` needs, by application_id.
+
+    Holds plain column rows, not ORM items, so a commit inside a generation loop
+    cannot expire them into one reload per student.
+    """
+
+    in_roster_ranking: Mapping[int, Any]  # the row in roster.ranking_id, allocated or not
+    allocated_in_year: Mapping[int, Any]  # the allocated row in any ranking of the roster's year
+
+
+# To-one relationships every roster item build reads. Rows share a handful of
+# configs, so selectinload fetches each once instead of joining its JSON-heavy
+# columns onto every application row.
+ROSTER_APPLICATION_LOADS = (
+    joinedload(Application.student),
+    selectinload(Application.scholarship_configuration).selectinload(ScholarshipConfiguration.scholarship_type),
+)
 
 
 class RosterService:
@@ -330,6 +351,7 @@ class RosterService:
 
             roster.total_applications = len(applications)
             logger.info(f"Found {len(applications)} eligible applications")
+            ranking_items = self._load_ranking_items(roster, [application.id for application in applications])
 
             # 產生造冊明細
             qualified_count = 0
@@ -440,7 +462,12 @@ class RosterService:
 
                     # 建立造冊明細
                     roster_item = self._create_roster_item(
-                        roster, application, verification_result, verification_status, eligibility_result
+                        roster,
+                        application,
+                        verification_result,
+                        verification_status,
+                        eligibility_result,
+                        ranking_items=ranking_items,
                     )
                     # 重建時把管理員的人為排除／人工帳戶覆核套回，且必須在統計之前——
                     # 否則已排除的學生會被重新計入人數與總金額。
@@ -722,19 +749,9 @@ class RosterService:
 
         # 2. 基本查詢：已核准的申請
         # 容錯處理：如果 scholarship_configuration_id 為 NULL，則比對 scholarship_type_id
-        # Eager-load the to-one relationships that _create_roster_item / verification
-        # loops read per row (student, scholarship_configuration → scholarship_type),
-        # otherwise each roster row triggers extra lazy round-trips (N+1). Every row
-        # shares the same config, so selectinload fetches it once instead of joining
-        # its (JSON-heavy) columns onto every application row.
         query = (
             self.db.query(Application)
-            .options(
-                joinedload(Application.student),
-                selectinload(Application.scholarship_configuration).selectinload(
-                    ScholarshipConfiguration.scholarship_type
-                ),
-            )
+            .options(*ROSTER_APPLICATION_LOADS)
             .filter(
                 and_(
                     or_(
@@ -880,6 +897,58 @@ class RosterService:
                 pass
         return None
 
+    def _load_ranking_items(self, roster: PaymentRoster, application_ids: Collection[int]) -> RankingItemLookup:
+        """查詢 CollegeRankingItem 以取得備取資訊與分發子類型 (整批一次查完)。
+
+        `allocated_in_year` 此處僅 gate 在 is_allocated + academic_year（未含 is_finalized /
+        distribution_executed）。其正確性依賴 _get_eligible_applications 已先以
+        「finalized + executed」篩選過申請：一個申請在同學年度只會有一筆有效正取
+        （同 scope 至多一份鎖定排名；finalize 時刪除同 scope 的其他草稿排名）。
+        """
+        from app.models.college_review import CollegeRanking, CollegeRankingItem
+
+        columns = (
+            CollegeRankingItem.application_id,
+            CollegeRankingItem.backup_allocations,
+            CollegeRankingItem.allocated_sub_type,
+            CollegeRankingItem.allocation_config_id,
+        )
+
+        def first_by_application(rows) -> Dict[int, Any]:
+            by_application: Dict[int, Any] = {}
+            for row in rows:
+                by_application.setdefault(row.application_id, row)
+            return by_application
+
+        in_roster_ranking: Dict[int, Any] = {}
+        if roster.ranking_id:
+            in_roster_ranking = first_by_application(
+                self.db.query(*columns)
+                .filter(
+                    and_(
+                        CollegeRankingItem.application_id.in_(application_ids),
+                        CollegeRankingItem.ranking_id == roster.ranking_id,
+                    )
+                )
+                .order_by(CollegeRankingItem.id)
+                .all()
+            )
+
+        allocated_in_year = first_by_application(
+            self.db.query(*columns)
+            .join(CollegeRanking, CollegeRankingItem.ranking_id == CollegeRanking.id)
+            .filter(
+                and_(
+                    CollegeRankingItem.application_id.in_(application_ids),
+                    CollegeRankingItem.is_allocated.is_(True),
+                    CollegeRanking.academic_year == roster.academic_year,
+                )
+            )
+            .order_by(CollegeRankingItem.id)
+            .all()
+        )
+        return RankingItemLookup(in_roster_ranking=in_roster_ranking, allocated_in_year=allocated_in_year)
+
     def _create_roster_item(
         self,
         roster: PaymentRoster,
@@ -887,8 +956,16 @@ class RosterService:
         verification_result: Optional[Dict],
         verification_status: StudentVerificationStatus,
         eligibility_result: Optional[Dict] = None,
+        ranking_items: Optional[RankingItemLookup] = None,
     ) -> PaymentRosterItem:
-        """建立造冊明細"""
+        """建立造冊明細
+
+        Callers building many items pass `ranking_items` from one `_load_ranking_items`
+        call for the whole batch; without it the rows are queried for this application.
+        """
+        if ranking_items is None:
+            ranking_items = self._load_ranking_items(roster, [application.id])
+
         # 從申請中取得學生資料
         student_data = application.student_data or {}
 
@@ -920,53 +997,24 @@ class RosterService:
         is_included = not exclusion_reasons
         exclusion_reason = "；".join(exclusion_reasons) if exclusion_reasons else None
 
-        # 查詢 CollegeRankingItem 以取得備取資訊與分發子類型
         backup_info = None
         allocated_sub_type = None
         # 提供子類型的那筆排名項 — 其 allocation_config_id 記錄消耗的是哪個
         # 年度的配額（借用前年度配額時 ≠ 申請本身的配置）。
         alloc_ranking_item = None
-        from app.models.college_review import CollegeRanking, CollegeRankingItem
 
-        if roster.ranking_id:
-            ranking_item = (
-                self.db.query(CollegeRankingItem)
-                .filter(
-                    and_(
-                        CollegeRankingItem.application_id == application.id,
-                        CollegeRankingItem.ranking_id == roster.ranking_id,
-                    )
-                )
-                .first()
-            )
-
-            if ranking_item:
-                if ranking_item.backup_allocations:
-                    backup_info = ranking_item.backup_allocations
-                    logger.info(f"Application {application.id} has backup allocations: {len(backup_info)} positions")
-                allocated_sub_type = ranking_item.allocated_sub_type
-                if allocated_sub_type:
-                    alloc_ranking_item = ranking_item
+        ranking_item = ranking_items.in_roster_ranking.get(application.id)
+        if ranking_item:
+            if ranking_item.backup_allocations:
+                backup_info = ranking_item.backup_allocations
+                logger.info(f"Application {application.id} has backup allocations: {len(backup_info)} positions")
+            allocated_sub_type = ranking_item.allocated_sub_type
+            if allocated_sub_type:
+                alloc_ranking_item = ranking_item
 
         # 若無 ranking_id（月份造冊），從同學年度已分發排名中查詢子類型。
-        # 此處僅 gate 在 is_allocated + academic_year（未含 is_finalized /
-        # distribution_executed）。其正確性依賴 _get_eligible_applications 已先以
-        # 「finalized + executed」篩選過申請：一個申請在同學年度只會有一筆有效正取
-        # （同 scope 至多一份鎖定排名；finalize 時刪除同 scope 的其他草稿排名），
-        # 故 .first() 取到的即為授權子類型。
         if not allocated_sub_type:
-            alloc_item = (
-                self.db.query(CollegeRankingItem)
-                .join(CollegeRanking, CollegeRankingItem.ranking_id == CollegeRanking.id)
-                .filter(
-                    and_(
-                        CollegeRankingItem.application_id == application.id,
-                        CollegeRankingItem.is_allocated.is_(True),
-                        CollegeRanking.academic_year == roster.academic_year,
-                    )
-                )
-                .first()
-            )
+            alloc_item = ranking_items.allocated_in_year.get(application.id)
             if alloc_item:
                 allocated_sub_type = alloc_item.allocated_sub_type
                 alloc_ranking_item = alloc_item
@@ -1709,14 +1757,15 @@ class RosterService:
                 "請先完成矩陣分發，或先匯入續領通過名單。"
             )
 
-        # 分組：{(allocation_config_id, sub_type): [ranking_item, ...]}
+        # 分組：{(allocation_config_id, sub_type): [application_id, ...]}
+        # 存 id 而非 ORM 物件：每產生一個造冊都會 commit，物件過期後逐筆重讀。
         # allocation_config_id NULL ⇒ 消耗本配置（requesting config）的配額。
         groups: Dict[tuple, List] = {}
         for item in allocated_items:
             alloc_config_id = item.allocation_config_id or scholarship_config.id
             sub_type = item.allocated_sub_type or "general"
             key = (alloc_config_id, sub_type)
-            groups.setdefault(key, []).append(item)
+            groups.setdefault(key, []).append(item.application_id)
 
         # 將已核准的續領併入（可能是全新的）分組；記錄每個 key 的續領 application id。
         renewal_ids_by_key: Dict[tuple, set] = {}
@@ -1736,7 +1785,7 @@ class RosterService:
 
         logger.info(
             f"Rankings {ranking_ids}: found {len(allocated_items)} allocated items in {len(groups)} groups: "
-            + ", ".join(f"{sub_type}-cfg{cid}({len(items)}人)" for (cid, sub_type), items in groups.items())
+            + ", ".join(f"{sub_type}-cfg{cid}({len(app_ids)}人)" for (cid, sub_type), app_ids in groups.items())
         )
 
         # 4. 為每個分組建立造冊（以該分組的消耗配置為準）
@@ -1744,9 +1793,10 @@ class RosterService:
         skipped_rosters: List[PaymentRoster] = []
         locked_rosters: List[PaymentRoster] = []
 
-        for (alloc_config_id, sub_type), group_items in groups.items():
-            application_ids_in_group = {item.application_id for item in group_items}
-            application_ids_in_group |= renewal_ids_by_key.get((alloc_config_id, sub_type), set())
+        for (alloc_config_id, sub_type), allocated_application_ids in groups.items():
+            application_ids_in_group = set(allocated_application_ids) | renewal_ids_by_key.get(
+                (alloc_config_id, sub_type), set()
+            )
             consumed_config = consumed_configs[alloc_config_id]
 
             try:
@@ -1906,6 +1956,7 @@ class RosterService:
         # 取得本組的申請
         applications = (
             self.db.query(Application)
+            .options(*ROSTER_APPLICATION_LOADS)
             .filter(
                 and_(
                     Application.id.in_(application_ids_in_group),
@@ -1914,6 +1965,7 @@ class RosterService:
             )
             .all()
         )
+        ranking_items = self._load_ranking_items(roster, [application.id for application in applications])
 
         roster.total_applications = len(applications)
 
@@ -1953,7 +2005,12 @@ class RosterService:
                 )
 
                 roster_item = self._create_roster_item(
-                    roster, application, verification_result, verification_status, eligibility_result
+                    roster,
+                    application,
+                    verification_result,
+                    verification_status,
+                    eligibility_result,
+                    ranking_items=ranking_items,
                 )
                 # 重建時把管理員的人為排除／人工帳戶覆核套回，且必須在統計之前——
                 # 否則已排除的學生會被重新計入人數與總金額。
@@ -2117,9 +2174,11 @@ class RosterService:
         admin_user_id: int,
         source: str,
         reason: Optional[str] = None,
+        admin: Optional[User] = None,
     ) -> None:
         """Add (not commit) one RosterAuditLog row for an item-level mutation.
-        Caller commits. `source` is one of exclude/reconcile/locked_remove/restore."""
+        Caller commits. `source` is one of exclude/reconcile/locked_remove/restore.
+        `admin` is the already-loaded operator, for callers auditing many items."""
         student_id = None
         if item.application is not None and item.application.student_data:
             student_id = item.application.student_data.get("std_stdcode")
@@ -2129,7 +2188,7 @@ class RosterService:
                 action=action,
                 item=item,
                 user_id=admin_user_id,
-                user=self.db.get(User, admin_user_id),
+                user=admin or self.db.get(User, admin_user_id),
                 source=source,
                 reason=reason,
                 student_id=student_id,
@@ -2332,6 +2391,7 @@ class RosterService:
         roster: PaymentRoster,
         application: Application,
         verification_enabled: Optional[bool] = None,
+        ranking_items: Optional[RankingItemLookup] = None,
     ) -> PaymentRosterItem:
         """Verify (if enabled) + validate eligibility + build a PaymentRosterItem.
         Mirrors the generation per-application block. self.db.add()s the item
@@ -2364,7 +2424,12 @@ class RosterService:
             application, roster.academic_year, roster.period_label, fresh_api_data=fresh_student_data
         )
         return self._create_roster_item(
-            roster, application, verification_result, verification_status, eligibility_result
+            roster,
+            application,
+            verification_result,
+            verification_status,
+            eligibility_result,
+            ranking_items=ranking_items,
         )
 
     def reconcile_roster(
@@ -2416,8 +2481,22 @@ class RosterService:
 
         added, removed = [], []
 
+        # Everything the loops below read per student, in one query each. The session
+        # only keeps weak references, so these locals are what stops `item.application`
+        # and the operator lookup from going back to the database for every row.
+        admin = self.db.get(User, admin_user_id)
+        touched_app_ids = {*add_ids, *(items_by_id[item_id].application_id for item_id in remove_ids)}
+        applications_by_id = {
+            application.id: application
+            for application in self.db.query(Application)
+            .options(*ROSTER_APPLICATION_LOADS)
+            .filter(Application.id.in_(touched_app_ids))
+            .all()
+        }
+        ranking_items = self._load_ranking_items(roster, add_ids)
+
         for app_id in add_ids:
-            application = self.db.get(Application, app_id)
+            application = applications_by_id.get(app_id)
             if application is None:
                 raise ValueError(f"Application {app_id} not found")
             # Defensive: if a (soft-removed) item already exists for this app,
@@ -2431,7 +2510,7 @@ class RosterService:
                 item = existing
                 action = RosterAuditAction.ITEM_RESTORE
             else:
-                item = self._verify_and_create_item(roster, application)
+                item = self._verify_and_create_item(roster, application, ranking_items=ranking_items)
                 action = RosterAuditAction.ITEM_ADD
             self.db.flush()
             added.append(
@@ -2447,6 +2526,7 @@ class RosterService:
                 action=action,
                 item=item,
                 admin_user_id=admin_user_id,
+                admin=admin,
                 source="reconcile",
                 reason=reason,
             )
@@ -2461,6 +2541,7 @@ class RosterService:
                 action=RosterAuditAction.ITEM_REMOVE,
                 item=item,
                 admin_user_id=admin_user_id,
+                admin=admin,
                 source="reconcile",
                 reason=reason,
             )
