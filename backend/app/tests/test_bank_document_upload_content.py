@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User, UserRole, UserType
 from app.schemas.user_profile import BankDocumentPhotoUpload
-from app.services.attachment_validation import MSG_IMAGE_INVALID, MSG_PDF_PASSWORD, AttachmentContentError
+from app.services.attachment_validation import MSG_IMAGE_INVALID, MSG_PDF_LOCKED, AttachmentContentError
 from app.services.user_profile_service import UserProfileService
 
 
@@ -63,7 +63,7 @@ async def _student(db: AsyncSession) -> User:
 @pytest.mark.parametrize(
     "content,filename,client_type,expected_message",
     [
-        (_pdf(user_password="secret"), "存摺封面.pdf", "application/pdf", MSG_PDF_PASSWORD),
+        (_pdf(user_password="secret"), "存摺封面.pdf", "application/pdf", MSG_PDF_LOCKED),
         (b"\xff\xd8\xff\xe0 not really a jpeg", "存摺封面.jpg", "image/jpeg", MSG_IMAGE_INVALID),
     ],
 )

@@ -22,7 +22,7 @@ from app.services.attachment_validation import (
     MSG_IMAGE_TOO_LARGE,
     MSG_NOT_PDF,
     MSG_PDF_CORRUPT,
-    MSG_PDF_PASSWORD,
+    MSG_PDF_LOCKED,
     AttachmentContentError,
     run_validation,
     validate_attachment_content,
@@ -65,7 +65,7 @@ class TestPdf:
         validate_attachment_content(_pdf(user_password="", owner_password="owner-pass"), "pdf")
 
     def test_open_password_pdf_rejected(self):
-        assert _rejection(_pdf(user_password="secret"), "pdf") == MSG_PDF_PASSWORD
+        assert _rejection(_pdf(user_password="secret"), "pdf") == MSG_PDF_LOCKED
 
     def test_image_named_pdf_rejected(self):
         assert _rejection(_image("JPEG"), "pdf") == MSG_NOT_PDF

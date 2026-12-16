@@ -17,7 +17,7 @@ from app.core.security import get_current_user
 from app.main import app
 from app.models.application import Application
 from app.models.user import User
-from app.services.attachment_validation import MSG_NOT_PDF, MSG_PDF_PASSWORD
+from app.services.attachment_validation import MSG_NOT_PDF, MSG_PDF_LOCKED
 from app.services.minio_service import minio_service
 
 
@@ -50,7 +50,7 @@ def fake_minio_client():
 @pytest.mark.parametrize(
     "filename,content,expected_message",
     [
-        ("投退保紀錄.pdf", _password_pdf(), MSG_PDF_PASSWORD),
+        ("投退保紀錄.pdf", _password_pdf(), MSG_PDF_LOCKED),
         ("博班獎學金證明文件.pdf", b"PK\x03\x04 a docx saved as pdf", MSG_NOT_PDF),
     ],
 )
@@ -81,5 +81,5 @@ async def test_bank_document_file_upload_rejects_password_pdf(student_client: As
     )
 
     assert response.status_code == 400, response.text
-    assert MSG_PDF_PASSWORD in response.text
+    assert MSG_PDF_LOCKED in response.text
     fake_minio_client.put_object.assert_not_called()

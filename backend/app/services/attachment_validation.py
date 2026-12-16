@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 MSG_EMPTY = "檔案內容為空，請重新上傳"
 MSG_NOT_PDF = "檔案副檔名為 .pdf，但內容不是 PDF 檔案，請確認檔案格式後重新上傳"
-MSG_PDF_PASSWORD = "PDF 有設定開啟密碼，請移除密碼後再上傳"
+MSG_PDF_LOCKED = "PDF 有設定開啟密碼，請移除密碼後再上傳"
 MSG_PDF_CORRUPT = "PDF 檔案損毀或無法讀取，請重新產生 PDF 後再上傳"
 MSG_IMAGE_INVALID = "圖片檔案損毀或格式不符，請重新上傳"
 MSG_IMAGE_TOO_LARGE = "圖片尺寸過大，請縮小解析度後再上傳"
@@ -73,7 +73,7 @@ def validate_pdf(content: bytes) -> None:
     if is_locked:
         # Owner-password-only ("permissions") encryption opens with the empty
         # user password and is accepted; a real open password is not.
-        raise AttachmentContentError(MSG_PDF_PASSWORD)
+        raise AttachmentContentError(MSG_PDF_LOCKED)
     try:
         normalize_pdf(content)
     except Exception as exc:
