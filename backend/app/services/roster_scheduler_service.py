@@ -36,10 +36,11 @@ class RosterSchedulerService:
         """設定APScheduler"""
         # 設定Redis作為Job Store
         # Parse REDIS_URL: redis://:password@host:port/db
-        from urllib.parse import urlparse
+        from urllib.parse import unquote, urlparse
 
         parsed = urlparse(settings.redis_url)
-        redis_password = parsed.password if parsed.password else None
+        # urlparse leaves userinfo percent-encoded; redis.from_url (app/core/cache.py) decodes it.
+        redis_password = unquote(parsed.password) if parsed.password else None
         redis_host = parsed.hostname if parsed.hostname else "redis"
         redis_port = parsed.port if parsed.port else 6379
 

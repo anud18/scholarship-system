@@ -6,6 +6,9 @@
   generation, bank verification and the manual-correction writer each used a
   different field order, so the roster paid the leaked account and an admin
   correction landed in a field the roster never read.
+- #1571: on legacy FLAT form data (`account_number` outside `fields`) the
+  correction writer still created `fields.postal_account`, which the reader
+  ranks below the flat `account_number`, so the correction was ignored.
 """
 
 import asyncio
@@ -118,17 +121,19 @@ def test_an_admin_correction_is_what_the_roster_then_reads(form, corrected):
     assert submitted_bank_account(updated) == corrected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Latent: legacy FLAT form data ({'account_number': ...} outside `fields`) — the correction "
-        "writer only looks under `fields` and creates fields.postal_account, but the reader checks "
-        "the flat account_number first, so the correction is ignored."
-    ),
-)
-def test_an_admin_correction_wins_over_a_legacy_flat_account_number():
-    corrected = "00099999999999"
-    updated = _apply_admin_correction({"account_number": "00012345678901", "fields": {}}, corrected)
+@st.composite
+def legacy_form_data(draw):
+    """Wizard `fields` plus FLAT copies of any account keys, as older applications stored them."""
+    form = draw(wizard_form_data())
+    flat_keys = draw(st.lists(st.sampled_from(list(BANK_ACCOUNT_FIELD_KEYS) + LEGACY_LABELS), unique=True, max_size=5))
+    form.update({k: draw(MAYBE_EMPTY) for k in flat_keys})
+    return form
+
+
+@settings(max_examples=200, deadline=None)
+@given(form=legacy_form_data(), corrected=ACCOUNTS)
+def test_an_admin_correction_wins_over_legacy_flat_account_fields(form, corrected):
+    updated = _apply_admin_correction(form, corrected)
     assert submitted_bank_account(updated) == corrected
 
 
