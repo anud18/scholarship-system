@@ -33,6 +33,7 @@ import { test, expect } from "@playwright/test";
 import { FEATURE, MODE, ROLE } from "../helpers/tags";
 import { loginAs } from "../helpers/auth";
 import { apiAs } from "../helpers/api";
+import { buildMinimalPdf } from "../helpers/pdf";
 import { deleteApplicationCascade, getActiveConfig, getApplication, pool } from "../helpers/db";
 import { attachRunState, newRunState, pushTrace, type RunState } from "../helpers/runState";
 import { captureDiagnostics } from "../helpers/diagnose";
@@ -46,15 +47,8 @@ const SCHOLARSHIP_CODE = "phd";
 const SUB_TYPE = "nstc";
 const DOC_TYPE = "transcript";
 
-// A minimal but valid one-page PDF — clearly not a 19-byte placeholder.
-const PDF_BYTES = Buffer.from(
-  "%PDF-1.4\n" +
-    "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n" +
-    "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n" +
-    "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\n" +
-    "trailer<</Root 1 0 R>>\n%%EOF\n",
-  "latin1",
-);
+// A minimal but valid one-page PDF — the upload validator opens it with pypdf.
+const PDF_BYTES = buildMinimalPdf();
 
 /**
  * Pre-clean any existing applications for (student, scholarship_type) so the

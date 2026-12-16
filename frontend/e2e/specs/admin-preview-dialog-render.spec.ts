@@ -37,6 +37,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loginAs } from "../helpers/auth";
 import { apiAs } from "../helpers/api";
+import { buildMinimalPdf } from "../helpers/pdf";
 import { deleteApplicationCascade, getActiveConfig, pool } from "../helpers/db";
 import { attachRunState, newRunState, pushTrace, type RunState } from "../helpers/runState";
 import { captureDiagnostics } from "../helpers/diagnose";
@@ -53,15 +54,8 @@ const SUB_TYPE = "nstc";
 const DOC_TYPE = "transcript";
 const PDF_NAME = "preview-render.pdf";
 
-// A minimal but valid one-page PDF (same shape the #885 spec uploads).
-const PDF_BYTES = Buffer.from(
-  "%PDF-1.4\n" +
-    "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n" +
-    "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n" +
-    "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\n" +
-    "trailer<</Root 1 0 R>>\n%%EOF\n",
-  "latin1",
-);
+// A minimal but valid one-page PDF — the upload validator opens it with pypdf.
+const PDF_BYTES = buildMinimalPdf();
 
 /** Drain leftover (student, scholarship) apps so the unique constraint
  * uq_user_scholarship_academic_term doesn't fire (stuphd001+phd is shared
