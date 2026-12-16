@@ -231,6 +231,13 @@ jobs:
           bun install --frozen-lockfile
           bun run lint
 
+      # api-types-check.yml only runs when the API surface changes, so without
+      # this step a component-only PR never reaches the type checker.
+      - name: Frontend Type Check
+        if: matrix.check == 'frontend-lint' && needs.changes.outputs.frontend == 'true'
+        working-directory: ./frontend
+        run: bun run type-check
+
       # Hard-gated and deliberately NOT behind the `dependencies` path filter:
       # this catches pre-existing drift, not just drift a PR introduces. The
       # Dockerfiles install from pyproject.toml while CI installs, tests and
