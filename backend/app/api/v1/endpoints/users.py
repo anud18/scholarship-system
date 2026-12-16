@@ -255,29 +255,26 @@ async def get_all_users(
     result = await db.execute(stmt)
     users = result.scalars().all()
 
-    # Convert to response format and optionally include permissions
-    user_list = []
-    for user in users:
-        user_dict = convert_user_to_dict(user)
+    # One query for the whole page's permissions, not one per listed user.
+    scholarships_by_user: dict[int, list[dict]] = {user.id: [] for user in users}
+    if include_permissions:
+        perm_result = await db.execute(
+            select(AdminScholarship.admin_id, ScholarshipType.id, ScholarshipType.code, ScholarshipType.name)
+            .join(ScholarshipType, AdminScholarship.scholarship_id == ScholarshipType.id)
+            .where(AdminScholarship.admin_id.in_(scholarships_by_user))
+            .order_by(AdminScholarship.id)
+        )
+        for admin_id, scholarship_id, code, name in perm_result.all():
+            scholarships_by_user[admin_id].append({"id": scholarship_id, "code": code, "name": name})
 
-        # Include scholarship permissions if requested
-        if include_permissions:
-            # Get user's scholarship permissions
-            perm_stmt = (
-                select(ScholarshipType)
-                .join(AdminScholarship, AdminScholarship.scholarship_id == ScholarshipType.id)
-                .where(AdminScholarship.admin_id == user.id)
-            )
-            perm_result = await db.execute(perm_stmt)
-            scholarships = perm_result.scalars().all()
-
-            user_dict["scholarships"] = [{"id": s.id, "code": s.code, "name": s.name} for s in scholarships]
-            user_dict["scholarship_count"] = len(scholarships)
-        else:
-            user_dict["scholarships"] = []
-            user_dict["scholarship_count"] = 0
-
-        user_list.append(user_dict)
+    user_list = [
+        {
+            **convert_user_to_dict(user),
+            "scholarships": scholarships_by_user[user.id],
+            "scholarship_count": len(scholarships_by_user[user.id]),
+        }
+        for user in users
+    ]
 
     return {
         "success": True,

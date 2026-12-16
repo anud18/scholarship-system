@@ -234,8 +234,8 @@ class TestBatchImportService:
             # The profile upsert, form-data shaping and professor assignment each
             # run their own DB queries; patch them here so this stays a focused
             # unit test of the orchestration (the DB-backed tests below exercise
-            # the real helpers). Their absence keeps db.execute to config + one
-            # sequence lookup per row.
+            # the real helpers). Their absence keeps db.execute to config + the
+            # one sequence lock.
             patch.object(
                 service,
                 "fetch_field_definitions",
@@ -247,7 +247,17 @@ class TestBatchImportService:
                 "build_submitted_form_data",
                 return_value={"fields": {}, "documents": []},
             ),
-            patch.object(service, "upsert_user_profile", new_callable=AsyncMock),
+            patch.object(
+                service,
+                "load_or_create_profiles",
+                new_callable=AsyncMock,
+                return_value={1: UserProfile(user_id=1), 2: UserProfile(user_id=2)},
+            ),
+            patch(
+                "app.services.batch_import_service.find_professors_by_nycu_ids",
+                new_callable=AsyncMock,
+                return_value={},
+            ),
             patch(
                 "app.services.batch_import_service.assign_professor_from_profile",
                 new_callable=AsyncMock,
@@ -262,8 +272,8 @@ class TestBatchImportService:
             mock_seq_result = Mock()
             mock_seq_result.scalar_one_or_none.return_value = None
 
-            # Set up execute to return config first, then sequence on subsequent calls
-            mock_execute.side_effect = [mock_config_result] + [mock_seq_result] * 2
+            # Set up execute to return config first, then the sequence
+            mock_execute.side_effect = [mock_config_result, mock_seq_result]
 
             created_ids, errors = await service.create_applications_from_batch(
                 batch_import=batch_import,
@@ -273,8 +283,8 @@ class TestBatchImportService:
                 semester="first",
             )
 
-            # Should create 2 applications + 2 ApplicationSequence records (one per student)
-            assert mock_add.call_count == 4
+            # Should create 2 applications + 1 ApplicationSequence shared by the batch
+            assert mock_add.call_count == 3
             assert len(errors) == 0
 
     @pytest.mark.asyncio

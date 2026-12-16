@@ -58,6 +58,10 @@ async def get_all_configurations(
             settings = await config_service.get_all_configurations()
             categories = list(ConfigCategory)
 
+        modifier_ids = {s.last_modified_by for s in settings if s.last_modified_by}
+        modifier_rows = await db.execute(select(User.id, User.nycu_id).where(User.id.in_(modifier_ids)))
+        modifier_usernames = {user_id: nycu_id for user_id, nycu_id in modifier_rows.all()}
+
         # Organize by category
         result = []
         for cat in categories:
@@ -68,14 +72,6 @@ async def get_all_configurations(
             for setting in cat_settings:
                 decrypted_value = await config_service.get_decrypted_value(setting)
                 display_value = mask_sensitive_value(str(decrypted_value), setting.is_sensitive)
-
-                # Get modifier username
-                modifier_username = None
-                if setting.last_modified_by:
-                    modifier_stmt = select(User).where(User.id == setting.last_modified_by)
-                    modifier_result = await db.execute(modifier_stmt)
-                    modifier = modifier_result.scalar_one_or_none()
-                    modifier_username = modifier.nycu_id if modifier else None
 
                 config_items.append(
                     ConfigurationItemWithDecryptedValueSchema(
@@ -90,7 +86,7 @@ async def get_all_configurations(
                         validation_regex=setting.validation_regex,
                         default_value=setting.default_value,
                         last_modified_by=setting.last_modified_by,
-                        modified_by_username=modifier_username,
+                        modified_by_username=modifier_usernames.get(setting.last_modified_by),
                         created_at=setting.created_at,
                         updated_at=setting.updated_at,
                     )

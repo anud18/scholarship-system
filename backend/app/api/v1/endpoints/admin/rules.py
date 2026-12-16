@@ -123,9 +123,6 @@ async def get_scholarship_rules(
     # Convert to response format
     rule_responses = []
     for rule in rules:
-        # Ensure all attributes are loaded in the session context
-        await db.refresh(rule)
-
         rule_data = ScholarshipRuleResponse.model_validate(rule)
         rule_data.academic_period_label = rule.academic_period_label
         rule_responses.append(rule_data)
@@ -682,9 +679,6 @@ async def get_rule_templates(
 
     template_responses = []
     for template in templates:
-        # Ensure all attributes are loaded in the session context
-        await db.refresh(template)
-
         template_response = ScholarshipRuleResponse.model_validate(template)
         template_response.academic_period_label = template.academic_period_label
         template_responses.append(template_response)

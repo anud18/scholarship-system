@@ -22,7 +22,6 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional, Set
 
 from sqlalchemy import and_
-from sqlalchemy.orm import joinedload
 
 from app.core.exceptions import RosterLockedError, RosterNotFoundError
 from app.models.application import Application
@@ -37,7 +36,7 @@ from app.models.roster_audit import RosterAuditAction, RosterAuditLevel
 from app.models.scholarship import ScholarshipConfiguration
 from app.models.user import User
 from app.services.audit_service import audit_service
-from app.services.roster_service import PreservedItemState, RosterService
+from app.services.roster_service import ROSTER_APPLICATION_LOADS, PreservedItemState, RosterService
 
 logger = logging.getLogger(__name__)
 
@@ -186,10 +185,7 @@ class RosterRegenerationService(RosterService):
             return []
         return (
             self.db.query(Application)
-            .options(
-                joinedload(Application.student),
-                joinedload(Application.scholarship_configuration).joinedload(ScholarshipConfiguration.scholarship_type),
-            )
+            .options(*ROSTER_APPLICATION_LOADS)
             .filter(and_(Application.id.in_(application_ids), Application.status == "approved"))
             .all()
         )
@@ -299,10 +295,13 @@ class RosterRegenerationService(RosterService):
         verification_failures = 0
         preserved_applied = 0
         newly_excluded = 0
+        ranking_items = self._load_ranking_items(roster, [application.id for application in applications])
 
         for application in applications:
             try:
-                item = self._verify_and_create_item(roster, application, verification_enabled=verification_enabled)
+                item = self._verify_and_create_item(
+                    roster, application, verification_enabled=verification_enabled, ranking_items=ranking_items
+                )
             except Exception:
                 logger.exception(
                     "Roster %s: failed to rebuild item for application %s", roster.roster_code, application.id

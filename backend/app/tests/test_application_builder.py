@@ -119,7 +119,10 @@ from app.models.user import User  # noqa: E402
 from app.models.user_profile import UserProfile  # noqa: E402
 from app.services.application_builder import (  # noqa: E402
     assign_professor_from_profile,
+    find_professors_by_nycu_ids,
     generate_app_id,
+    lock_application_sequence,
+    next_app_id,
 )
 
 
@@ -131,9 +134,31 @@ async def test_generate_app_id_creates_sequence_and_formats(db):
     assert app_id2 == "APP-114-0-00002"
 
 
-async def test_generate_app_id_with_suffix_no_commit(db):
-    app_id = await generate_app_id(db, 114, "first", suffix="U", commit=False)
-    assert app_id == "APP-114-1-00001U"
+async def test_next_app_id_numbers_a_batch_from_one_locked_sequence(db):
+    sequence = await lock_application_sequence(db, 114, "first")
+    assert [next_app_id(sequence, suffix="U") for _ in range(2)] == ["APP-114-1-00001U", "APP-114-1-00002U"]
+
+    # The next caller continues where the batch stopped.
+    assert await generate_app_id(db, 114, "first") == "APP-114-1-00003"
+
+
+async def test_find_professors_prefers_exact_case_then_lowest_id(db):
+    lower = User(nycu_id="p777", name="小寫", role="professor", user_type="employee")
+    upper = User(nycu_id="P777", name="大寫", role="professor", user_type="employee")
+    mixed_old = User(nycu_id="aB1", name="先", role="professor", user_type="employee")
+    mixed_new = User(nycu_id="Ab1", name="後", role="professor", user_type="employee")
+    student = User(nycu_id="S1", name="學生", role="student", user_type="student")
+    for user in (lower, upper, mixed_old, mixed_new, student):
+        db.add(user)
+        await db.flush()
+
+    found = await find_professors_by_nycu_ids(db, ["P777", "p777", "AB1", "S1", "NOBODY"])
+
+    assert {nycu_id: user.id for nycu_id, user in found.items()} == {
+        "P777": upper.id,
+        "p777": lower.id,
+        "AB1": mixed_old.id,
+    }
 
 
 async def test_assign_professor_sets_id_when_profile_matches(db):
@@ -149,6 +174,20 @@ async def test_assign_professor_sets_id_when_profile_matches(db):
     result = await assign_professor_from_profile(db, application, student.id)
 
     assert result is not None
+    assert application.professor_id == professor.id
+
+
+async def test_assign_professor_ignores_prefetch_when_it_loads_the_profile_itself(db):
+    student = User(nycu_id="313554009", name="學生", role="student", user_type="student")
+    professor = User(nycu_id="P777", name="教授", role="professor", user_type="employee")
+    db.add_all([student, professor])
+    await db.flush()
+    db.add(UserProfile(user_id=student.id, advisor_nycu_id="P777"))
+    await db.flush()
+
+    application = SimpleNamespace(professor_id=None)
+    await assign_professor_from_profile(db, application, student.id, professors={})
+
     assert application.professor_id == professor.id
 
 

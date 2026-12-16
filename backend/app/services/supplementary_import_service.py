@@ -181,10 +181,8 @@ class SupplementaryImportService:
         result = await self.db.execute(stmt)
         user_map: Dict[str, "User"] = {u.nycu_id: u for u in result.scalars().all()}
 
-        for student_id, sis_data in student_data_map.items():
-            if student_id in user_map:
-                continue
-            new_user = User(
+        new_users = {
+            student_id: User(
                 nycu_id=student_id,
                 name=sis_data.get("std_cname") or student_id,
                 email=sis_data.get("com_email"),
@@ -192,9 +190,12 @@ class SupplementaryImportService:
                 role=UserRole.student,
                 dept_code=sis_data.get("std_depno"),
             )
-            self.db.add(new_user)
-            await self.db.flush()
-            user_map[student_id] = new_user
+            for student_id, sis_data in student_data_map.items()
+            if student_id not in user_map
+        }
+        self.db.add_all(new_users.values())
+        await self.db.flush()
+        user_map.update(new_users)
 
         return user_map
 
@@ -205,7 +206,7 @@ class SupplementaryImportService:
     ) -> Dict[int, object]:
         """Write 郵局帳號 + the advisor trio to each student's UserProfile.
 
-        Delegates to the batch-import upsert so the overwrite policy (a non-empty
+        Delegates to the batch-import helpers so the overwrite policy (a non-empty
         cell wins, a blank cell preserves) is identical across both import paths.
         Crucially it stores 指導教授本校人事編號, which is what makes the professor
         auto-assignment in create_applications able to resolve at all.
@@ -214,13 +215,10 @@ class SupplementaryImportService:
         profile to assign_professor_from_profile instead of re-SELECTing it.
         """
         row_map = {r["student_id"]: r for r in rows}
-        profile_map: Dict[int, object] = {}
-
-        for student_id, user in user_map.items():
-            row = row_map.get(student_id)
-            if not row:
-                continue
-            profile_map[user.id] = await self.batch_service.upsert_user_profile(user, row)
+        users_with_row = {sid: user for sid, user in user_map.items() if sid in row_map}
+        profile_map = await self.batch_service.load_or_create_profiles(users_with_row.values())
+        for student_id, user in users_with_row.items():
+            self.batch_service.apply_row_to_profile(profile_map[user.id], row_map[student_id])
 
         await self.db.flush()
         return profile_map
@@ -254,7 +252,9 @@ class SupplementaryImportService:
             assign_professor_from_profile,
             build_submitted_application_values,
             derive_sub_scholarship_type,
-            generate_app_id,
+            find_professors_by_nycu_ids,
+            lock_application_sequence,
+            next_app_id,
             validate_sub_type_for_submission,
         )
 
@@ -289,6 +289,14 @@ class SupplementaryImportService:
         # (the batch path does the same) and reuse for every row.
         field_definitions = await self.batch_service.fetch_field_definitions(scholarship.code)
 
+        professors = await find_professors_by_nycu_ids(
+            self.db, {profile.advisor_nycu_id for profile in profile_map.values() if profile.advisor_nycu_id}
+        )
+
+        # Held for the whole import so it stays atomic — same trade-off the
+        # batch-import path makes.
+        sequence = await lock_application_sequence(self.db, cfg.academic_year, sequence_semester)
+
         created = 0
         unresolved_professors: List[str] = []
         for row in rows:
@@ -308,9 +316,7 @@ class SupplementaryImportService:
             except ValidationError as exc:
                 raise ValidationError(f"學號 {student_id}：{exc.message}") from exc
 
-            # commit=False keeps the sequence row locked for the whole import so it
-            # stays atomic — same trade-off the batch-import path makes.
-            app_id = await generate_app_id(self.db, cfg.academic_year, sequence_semester, commit=False)
+            app_id = next_app_id(sequence)
 
             submitted_form_data = self.batch_service.build_submitted_form_data(
                 field_definitions, row.get("custom_fields") or {}
@@ -346,12 +352,13 @@ class SupplementaryImportService:
                 document_status="pending_documents",
             )
             self.db.add(app)
-            await self.db.flush()
 
             # Professor linkage is what makes the application visible in the
             # professor review queue (it filters on Application.professor_id);
             # without it the student is stuck at 教授審核中 forever.
-            professor = await assign_professor_from_profile(self.db, app, user.id, profile=profile_map.get(user.id))
+            professor = await assign_professor_from_profile(
+                self.db, app, user.id, profile=profile_map.get(user.id), professors=professors
+            )
             if professor is None:
                 unresolved_professors.append(student_id)
 

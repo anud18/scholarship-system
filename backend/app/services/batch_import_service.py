@@ -9,7 +9,7 @@ import asyncio
 import io
 import logging
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import pandas as pd
 from sqlalchemy import func, select
@@ -30,7 +30,9 @@ from app.services.application_builder import (
     assign_professor_from_profile,
     build_submitted_application_values,
     derive_sub_scholarship_type,
-    generate_app_id,
+    find_professors_by_nycu_ids,
+    lock_application_sequence,
+    next_app_id,
     order_sub_type_preferences,
 )
 from app.services.eligibility_service import EligibilityService
@@ -190,6 +192,23 @@ async def _fetch_per_student(
         return_exceptions=True,
     )
     return dict(zip(student_ids, results))
+
+
+async def iter_sis_lookups(
+    rows: Sequence[Dict[str, Any]],
+    fetch: Callable[[str], Awaitable[Any]],
+) -> AsyncIterator[Tuple[Dict[str, Any], Any]]:
+    """Yield (row, SIS result) in row order, looking up one concurrent wave at a time.
+
+    Same result contract as `_fetch_per_student`. For callers that stop at the first
+    failure: no further waves are sent, so an SIS outage costs one timeout, not one
+    per wave.
+    """
+    for start in range(0, len(rows), SIS_LOOKUP_CONCURRENCY):
+        wave = rows[start : start + SIS_LOOKUP_CONCURRENCY]
+        results = await _fetch_per_student([row["student_id"] for row in wave], fetch)
+        for row in wave:
+            yield row, results[row["student_id"]]
 
 
 def _make_warning(
@@ -990,25 +1009,24 @@ class BatchImportService:
 
         return user_map
 
-    async def upsert_user_profile(self, user: User, row_data: Dict[str, Any]) -> UserProfile:
+    async def load_or_create_profiles(self, users: Iterable[User]) -> Dict[int, UserProfile]:
+        """{user_id: UserProfile} for every given user, adding empty profiles where missing."""
+        user_ids = {user.id for user in users}
+        result = await self.db.execute(select(UserProfile).where(UserProfile.user_id.in_(user_ids)))
+        existing = {profile.user_id: profile for profile in result.scalars().all()}
+        created = {user_id: UserProfile(user_id=user_id) for user_id in user_ids - existing.keys()}
+        self.db.add_all(created.values())
+        return {**existing, **created}
+
+    @staticmethod
+    def apply_row_to_profile(profile: UserProfile, row_data: Dict[str, Any]) -> None:
         """Write postal account and advisor info to the student's UserProfile,
         the same place the student self-service flow keeps them.
 
         Overwrite policy (spec): a non-empty Excel value overwrites the
         existing profile value (paper form is authoritative); a blank Excel
         cell preserves whatever is already there.
-
-        Returns the profile so callers can reuse it (professor auto-assign
-        reads advisor_nycu_id from it) without a second SELECT.
         """
-        profile_stmt = select(UserProfile).where(UserProfile.user_id == user.id)
-        profile_result = await self.db.execute(profile_stmt)
-        profile = profile_result.scalar_one_or_none()
-
-        if not profile:
-            profile = UserProfile(user_id=user.id)
-            self.db.add(profile)
-
         field_map = {
             "postal_account": "account_number",
             "advisor_name": "advisor_name",
@@ -1019,8 +1037,6 @@ class BatchImportService:
             value = row_data.get(row_key)
             if value:
                 setattr(profile, profile_attr, value)
-
-        return profile
 
     async def fetch_field_definitions(self, scholarship_code: str) -> Dict[str, Any]:
         """Load active ApplicationField definitions for a scholarship, keyed by
@@ -1150,6 +1166,15 @@ class BatchImportService:
                 ),
             )
 
+            profile_map = await self.load_or_create_profiles(user_map.values())
+            advisor_ids = {row.get("advisor_nycu_id") for row in parsed_data}
+            advisor_ids |= {profile.advisor_nycu_id for profile in profile_map.values()}
+            professors = await find_professors_by_nycu_ids(self.db, advisor_ids - {None, ""})
+
+            # Held for the whole batch transaction (atomicity over concurrency —
+            # online submissions block during the import, intentionally).
+            sequence = await lock_application_sequence(self.db, academic_year, semester)
+
             # Step 2: Bulk create applications
             applications = []
             for idx, row_data in enumerate(parsed_data):
@@ -1158,10 +1183,7 @@ class BatchImportService:
 
                 user = user_map[student_id]
 
-                # Shared sequence logic; commit=False holds the row lock for
-                # the whole batch transaction (atomicity over concurrency —
-                # online submissions block during the import, intentionally).
-                app_id = await generate_app_id(self.db, academic_year, semester, suffix="U", commit=False)
+                app_id = next_app_id(sequence, suffix="U")
 
                 # Prefetched SIS snapshot (includes both basic info and term data)
                 student_data = None
@@ -1217,11 +1239,14 @@ class BatchImportService:
                 # Profile upsert then professor auto-assign — same linkage the
                 # student submit path uses (professor review lists match on
                 # Application.professor_id).
-                profile = await self.upsert_user_profile(user, row_data)
-                await assign_professor_from_profile(self.db, application, user.id, profile=profile)
+                profile = profile_map[user.id]
+                self.apply_row_to_profile(profile, row_data)
+                await assign_professor_from_profile(
+                    self.db, application, user.id, profile=profile, professors=professors
+                )
 
-            # Flush all applications at once
-            await self.db.flush()
+                # Per row, so a constraint violation is reported against current_row.
+                await self.db.flush()
 
             # Collect created IDs
             created_ids = [app.id for app in applications]

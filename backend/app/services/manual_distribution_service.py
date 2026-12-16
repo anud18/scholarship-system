@@ -1087,6 +1087,18 @@ class ManualDistributionService:
         if requesting_config is None:
             raise ValueError("No active configuration for this distribution round")
 
+        # The grid posts every visible row, so anything queried inside the loop runs
+        # (and autoflushes the previous row's audit log) once per student.
+        items_result = await self.db.execute(
+            select(CollegeRankingItem).where(CollegeRankingItem.id.in_([a["ranking_item_id"] for a in allocations]))
+        )
+        items_by_id = {item.id: item for item in items_result.scalars().all()}
+        allowed_config_ids = {
+            sub_type: await self._allowed_config_ids(requesting_config, sub_type)
+            for sub_type in {a.get("sub_type_code") for a in allocations}
+            if sub_type
+        }
+
         for alloc in allocations:
             item_id = alloc["ranking_item_id"]
             if item_id in cancelled_item_ids:
@@ -1094,9 +1106,7 @@ class ManualDistributionService:
             sub_type = alloc.get("sub_type_code")
             alloc_config_id = alloc.get("allocation_config_id") or (requesting_config.id if sub_type else None)
 
-            item_query = select(CollegeRankingItem).where(CollegeRankingItem.id == item_id)
-            result = await self.db.execute(item_query)
-            item = result.scalar_one_or_none()
+            item = items_by_id.get(item_id)
             if not item:
                 continue
 
@@ -1110,8 +1120,7 @@ class ManualDistributionService:
             }
 
             if sub_type:
-                allowed = await self._allowed_config_ids(requesting_config, sub_type)
-                if alloc_config_id not in allowed:
+                if alloc_config_id not in allowed_config_ids[sub_type]:
                     code = await self._config_code_by_id(requesting_config, sub_type, alloc_config_id)
                     raise ValueError(f"分發目標配置不在允許範圍：{code} (sub_type={sub_type})")
                 item.is_allocated = True
