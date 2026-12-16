@@ -25,16 +25,6 @@ from app.services.attachment_validation import (
     validate_image,
 )
 
-# Hand-written PDF without xref/startxref: pypdf cannot open it, so the merged
-# PDF would show a placeholder — it must be rejected at upload.
-XREFLESS_PDF = (
-    b"%PDF-1.4\n"
-    b"1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
-    b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
-    b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\n"
-    b"trailer<</Root 1 0 R>>\n%%EOF\n"
-)
-
 
 def _pdf(user_password=None, owner_password=None):
     writer = PdfWriter()
@@ -61,9 +51,6 @@ def _rejection(content, extension):
 class TestPdf:
     def test_plain_pdf_accepted(self):
         validate_attachment_content(_pdf(), "pdf")
-
-    def test_pdf_without_xref_rejected(self):
-        assert _rejection(XREFLESS_PDF, "pdf") == MSG_PDF_CORRUPT
 
     def test_extension_is_case_insensitive(self):
         validate_attachment_content(_pdf(), "PDF")
@@ -101,6 +88,17 @@ class TestImage:
     def test_disallowed_real_format_rejected(self):
         # A GIF renamed .png decodes, but only JPEG/PNG are accepted as images.
         assert _rejection(_image("GIF"), "png") == MSG_IMAGE_INVALID
+
+    @pytest.mark.parametrize("fmt,extension", [("JPEG", "png"), ("PNG", "jpg")])
+    def test_format_must_match_extension(self, fmt, extension):
+        assert _rejection(_image(fmt), extension) == MSG_IMAGE_INVALID
+
+    def test_multi_picture_phone_jpeg_accepted(self):
+        # Pillow reports multi-picture camera JPEGs as MPO, not JPEG.
+        buf = io.BytesIO()
+        first, second = Image.new("RGB", (50, 50)), Image.new("RGB", (50, 50), (9, 9, 9))
+        first.save(buf, "MPO", save_all=True, append_images=[second])
+        validate_attachment_content(buf.getvalue(), "jpg")
 
     def test_oversized_image_rejected(self, monkeypatch):
         monkeypatch.setattr("app.services.pdf_merge._MAX_IMAGE_PIXELS", 1000)

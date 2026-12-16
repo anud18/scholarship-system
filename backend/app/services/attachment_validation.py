@@ -13,6 +13,7 @@ Validation inspects bytes only — the client-sent Content-Type is never trusted
 
 import io
 import logging
+from functools import partial
 from typing import Callable, Dict, FrozenSet
 
 from PIL import Image
@@ -30,7 +31,9 @@ MSG_IMAGE_INVALID = "圖片檔案損毀或格式不符，請重新上傳"
 MSG_IMAGE_TOO_LARGE = "圖片尺寸過大，請縮小解析度後再上傳"
 MSG_WORD_INVALID = "檔案內容不是 Word 文件（.doc/.docx），請確認檔案格式後重新上傳"
 
-JPEG_PNG_FORMATS: FrozenSet[str] = frozenset({"JPEG", "PNG"})
+# Pillow reports multi-picture phone/camera JPEGs as MPO; they are JPEG files.
+JPEG_FORMATS: FrozenSet[str] = frozenset({"JPEG", "MPO"})
+PNG_FORMATS: FrozenSet[str] = frozenset({"PNG"})
 
 _OLE_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # legacy .doc (OLE2 compound file)
 _ZIP_SIGNATURE = b"PK\x03\x04"  # .docx (OOXML zip container)
@@ -65,7 +68,7 @@ def validate_pdf(content: bytes) -> None:
         raise AttachmentContentError(MSG_PDF_CORRUPT) from exc
 
 
-def validate_image(content: bytes, allowed_formats: FrozenSet[str] = JPEG_PNG_FORMATS) -> str:
+def validate_image(content: bytes, allowed_formats: FrozenSet[str]) -> str:
     """Accept an image only if its real format is allowed and pdf_merge can
     fully decode and place it. Returns the detected PIL format name."""
     try:
@@ -93,9 +96,9 @@ def validate_word(content: bytes) -> None:
 
 _VALIDATORS: Dict[str, Callable[[bytes], object]] = {
     "pdf": validate_pdf,
-    "jpg": validate_image,
-    "jpeg": validate_image,
-    "png": validate_image,
+    "jpg": partial(validate_image, allowed_formats=JPEG_FORMATS),
+    "jpeg": partial(validate_image, allowed_formats=JPEG_FORMATS),
+    "png": partial(validate_image, allowed_formats=PNG_FORMATS),
     "doc": validate_word,
     "docx": validate_word,
 }

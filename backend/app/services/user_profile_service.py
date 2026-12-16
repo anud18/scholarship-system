@@ -28,7 +28,7 @@ from app.services.attachment_validation import AttachmentContentError, validate_
 from app.services.minio_service import minio_service
 from app.services.pdf_merge import looks_like_pdf
 
-_BANK_IMAGE_MIME = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
+_BANK_IMAGE_MIME = {"JPEG": "image/jpeg", "MPO": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
 
 
 def _validate_bank_document_content(content: bytes) -> str:

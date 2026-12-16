@@ -28,6 +28,7 @@ import {
 import { FileUpload } from "@/components/file-upload";
 import type { Application } from "@/lib/api";
 import { getTranslation } from "@/lib/i18n";
+import { collectUploadFailures } from "@/lib/utils/upload-error";
 
 interface DocumentType {
   value: string;
@@ -76,9 +77,12 @@ export function ApplicationFileUploadDialog({
       );
 
       const results = await Promise.allSettled(uploadPromises);
-      const allSuccess = results.every((result) => result.status === "fulfilled");
+      const failures = collectUploadFailures(
+        files.map((file) => file.name),
+        results
+      );
 
-      if (allSuccess) {
+      if (failures.length === 0) {
         setUploadStatus("success");
         setUploadMessage(
           `${t("form_dialog.upload_success_prefix")} ${files.length} ${t("form_dialog.upload_success_suffix")}`
@@ -93,7 +97,9 @@ export function ApplicationFileUploadDialog({
         }, 1500);
       } else {
         setUploadStatus("error");
-        setUploadMessage(t("form_dialog.partial_upload_failed"));
+        setUploadMessage(
+          `${t("form_dialog.partial_upload_failed")}：${failures.join("；")}`
+        );
       }
     } catch (err: unknown) {
       setUploadStatus("error");

@@ -342,7 +342,8 @@ export default function UserProfileManagement() {
       const response = await api.userProfiles.uploadBankDocumentFile(file);
 
       if (!response.success) {
-        throw new Error(response.message || "Upload failed");
+        // The backend detail (e.g. 「PDF 有設定開啟密碼…」) tells the student what to fix.
+        throw new Error(response.message || t("profile_management.upload_error"));
       }
 
       toast.success(t("profile_management.document_uploaded_success"));
@@ -351,8 +352,11 @@ export default function UserProfileManagement() {
       setBankDocumentFiles([]);
       await loadProfile();
     } catch (error: unknown) {
-      const errShape = error as { response?: { data?: { detail?: string } } };
-      toast.error(errShape.response?.data?.detail || t("profile_management.upload_error"));
+      toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : t("profile_management.upload_error")
+      );
     } finally {
       setUploadingBankDoc(false);
     }
