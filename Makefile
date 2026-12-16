@@ -161,7 +161,7 @@ check-types: ## Check TypeScript and Python type annotations
 	@echo "$(CYAN)Backend type checking...$(NC)"
 	cd backend && python -m mypy app --ignore-missing-imports
 	@echo "$(CYAN)Frontend type checking...$(NC)"
-	cd frontend && npx tsc --noEmit
+	cd frontend && bun run type-check
 	@echo "$(GREEN)✅ Type checking completed!$(NC)"
 
 security-scan: ## Run security scans

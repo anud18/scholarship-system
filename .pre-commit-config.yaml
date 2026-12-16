@@ -208,7 +208,7 @@ repos:
       # Type checking
       - id: typescript-check
         name: TypeScript Check
-        entry: bash -c 'cd frontend && bunx tsc --noEmit || echo "Type errors found but continuing..."'
+        entry: bash -c 'cd frontend && bun run type-check || echo "Type errors found but continuing..."'
         language: system
         files: ^frontend/.*\.(ts|tsx)$
         pass_filenames: false
