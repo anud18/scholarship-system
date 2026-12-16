@@ -2,6 +2,8 @@
 
 - PR #8: the roster scheduler split REDIS_URL by hand, so any URL with a
   password (redis://:pw@host:port/db) produced a wrong host/port and no auth.
+- #1572: the password reached RedisJobStore still percent-encoded, so one with
+  a reserved character (@ : / # % ?) failed auth in the scheduler alone.
 - PR #211: the roster SIS-refresh audit log wrote plaintext std_pid into
   audit_logs.old_values/new_values. Only the `redact_dict_pii` helper is
   pinned here; the roster_service call site is not driven.
@@ -12,6 +14,7 @@ from unittest.mock import patch
 from urllib.parse import quote
 
 import pytest
+import redis
 from apscheduler.jobstores.memory import MemoryJobStore
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -45,17 +48,13 @@ def test_scheduler_job_store_connects_where_redis_url_points(host, port, passwor
     assert (kwargs["host"], kwargs["port"], kwargs["password"]) == (host, port, password)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Latent: urlparse().password is still percent-encoded, so a REDIS_URL password containing a "
-        "reserved character (@ : / # % ?) reaches RedisJobStore encoded — app/core/cache.py uses "
-        "redis.from_url, which decodes it, so the scheduler alone would fail to authenticate."
-    ),
-)
-def test_scheduler_decodes_percent_encoded_redis_passwords():
-    password = "p@ss:w/rd%"
-    assert _job_store_kwargs("redis", 6379, password, 0)["password"] == password
+@settings(max_examples=200, deadline=None)
+@given(password=st.text(alphabet=st.characters(min_codepoint=0x21, max_codepoint=0x7E), min_size=1, max_size=24))
+def test_scheduler_gets_the_same_password_redis_from_url_decodes(password):
+    url = f"redis://:{quote(password, safe='')}@redis:6379/0"
+    expected = redis.connection.parse_url(url)["password"]
+    assert expected == password
+    assert _job_store_kwargs("redis", 6379, password, 0)["password"] == expected
 
 
 PII_VALUES = st.one_of(st.from_regex(r"\A[A-Z][12][0-9]{8}\Z"), st.none(), st.just(""))

@@ -28,15 +28,15 @@ property-shaped bug may still hide in one of them.
   asyncio"`) does not exclude `slow`, so these run on every PR (~65 s total),
   with a fresh random seed each run.
 
-## Latent bugs the properties found (unfixed, `xfail(strict=True)`)
+## Latent bugs the properties found
 
-| Test | Bug |
-|---|---|
-| `test_regression_props_bank_account.py::test_an_admin_correction_wins_over_a_legacy_flat_account_number` | On an application whose form data keeps `account_number` FLAT (outside `fields`), an admin's 郵局帳號 correction is written to `fields.postal_account`, but `submitted_bank_account` reads the flat `account_number` first — the roster keeps paying the old account. |
-| `test_regression_props_infra.py::test_scheduler_decodes_percent_encoded_redis_passwords` | `RosterSchedulerService` passes `urlparse(REDIS_URL).password` without percent-decoding; `app/core/cache.py` uses `redis.from_url`, which decodes. A Redis password with `@ : / # % ?` would authenticate everywhere except the roster scheduler. |
+Both were found as strict xfails and are now fixed; their properties run as
+ordinary tests.
 
-Fixing either flips its test to XPASS, which fails the suite — drop the
-`xfail` marker in the same change.
+| Issue | Property | Bug |
+|---|---|---|
+| #1571 | `test_regression_props_bank_account.py::test_an_admin_correction_wins_over_legacy_flat_account_fields` | On form data that keeps account keys FLAT (outside `fields`), the 郵局帳號 correction was written to `fields.postal_account`, which the reader ranks below the flat `account_number`; the roster kept the old account. The writer now corrects `fields[bank_account_source_key(...)]`. |
+| #1572 | `test_regression_props_infra.py::test_scheduler_gets_the_same_password_redis_from_url_decodes` | `RosterSchedulerService` passed `urlparse(REDIS_URL).password` without percent-decoding, unlike `redis.from_url` in `app/core/cache.py`; a password with `@ : / # % ?` failed auth in the scheduler only. |
 
 ## Covered fixes whose PR title is not "fix"
 
