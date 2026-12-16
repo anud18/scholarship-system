@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from sqlalchemy import event, select
 
+from app.api.v1.endpoints.admin._helpers import require_super_admin
+from app.api.v1.endpoints.admin.rules import get_rule_templates
 from app.core.exceptions import BatchImportError, NotFoundError, ServiceUnavailableError
 from app.core.security import require_admin
 from app.main import app as fastapi_app
@@ -19,11 +21,13 @@ from app.models.batch_import import BatchImport
 from app.models.college_review import CollegeRanking, CollegeRankingItem
 from app.models.enums import ApplicationStatus, Semester, SubTypeSelectionMode
 from app.models.payment_roster import PaymentRosterItem, RosterStatus
-from app.models.scholarship import ScholarshipConfiguration, ScholarshipType
+from app.models.scholarship import ScholarshipConfiguration, ScholarshipRule, ScholarshipType
+from app.models.system_setting import ConfigCategory, SystemSetting
 from app.models.user import AdminScholarship, User, UserRole, UserType
 from app.services.batch_import_service import SIS_LOOKUP_CONCURRENCY, BatchImportService
 from app.services.manual_distribution_service import ManualDistributionService
 from app.services.renewal_import_service import RenewalImportService
+from app.services.roster_regeneration_service import RosterRegenerationService
 from app.services.roster_service import RosterService
 from app.services.supplementary_import_service import SupplementaryImportService
 
@@ -147,6 +151,102 @@ async def test_user_list_loads_permissions_in_one_query(client, db):
     assert by_id[admins[-1].id]["scholarship_count"] == 0
 
 
+# --- admin rule and configuration lists ----------------------------------------------
+
+
+async def _seed_rules(db, size: int) -> tuple[list[int], User]:
+    """One scholarship holding SMALL rules and one holding `size`, all templates."""
+    scholarships = [_scholarship("rule_s"), _scholarship("rule_l")]
+    admin = _admin("rule")
+    admin.role = UserRole.super_admin
+    db.add_all([*scholarships, admin])
+    await db.flush()
+    db.add_all(
+        ScholarshipRule(
+            scholarship_type_id=scholarship.id,
+            academic_year=YEAR,
+            is_template=True,
+            template_name=f"t{n}",
+            rule_name=f"r{n}",
+            rule_type="gpa",
+            condition_field="gpa",
+            operator=">=",
+            expected_value="3",
+            created_by=admin.id,
+            updated_by=admin.id,
+        )
+        for scholarship, count in zip(scholarships, (SMALL, size))
+        for n in range(count)
+    )
+    await db.commit()
+    ids = [scholarship.id for scholarship in scholarships]
+    db.expunge_all()
+    return ids, admin
+
+
+@pytest.mark.asyncio
+async def test_rule_list_select_count_is_constant(client, db):
+    (small_id, large_id), admin = await _seed_rules(db, LARGE)
+    fastapi_app.dependency_overrides[require_admin] = lambda: admin
+    try:
+        with count_selects(db.get_bind()) as small:
+            await client.get(f"/api/v1/admin/scholarship-rules?scholarship_type_id={small_id}")
+        db.expunge_all()
+        with count_selects(db.get_bind()) as large:
+            response = await client.get(f"/api/v1/admin/scholarship-rules?scholarship_type_id={large_id}")
+    finally:
+        fastapi_app.dependency_overrides.pop(require_admin, None)
+
+    assert response.status_code == 200, response.text
+    assert len(response.json()["data"]) == LARGE
+    assert len(large) == len(small)
+
+
+@pytest.mark.asyncio
+async def test_rule_template_list_select_count_is_constant(db):
+    # Called directly: GET /scholarship-rules/{id} is declared first and shadows this route.
+    (small_id, large_id), admin = await _seed_rules(db, LARGE)
+    with count_selects(db.get_bind()) as small:
+        await get_rule_templates(scholarship_type_id=small_id, current_user=admin, db=db)
+    db.expunge_all()
+    with count_selects(db.get_bind()) as large:
+        result = await get_rule_templates(scholarship_type_id=large_id, current_user=admin, db=db)
+
+    assert [t.template_name for t in result["data"]] == [f"t{n}" for n in range(LARGE)]
+    assert len(large) == len(small)
+
+
+@pytest.mark.asyncio
+async def test_configuration_list_loads_modifiers_in_one_query(client, db):
+    admins = [_admin(f"cfg{n}") for n in range(LARGE)]
+    admins[0].role = UserRole.super_admin
+    db.add_all(admins)
+    await db.flush()
+    sizes = {ConfigCategory.email: SMALL, ConfigCategory.features: LARGE}
+    db.add_all(
+        SystemSetting(key=f"{category.value}_{n}", value="v", category=category, last_modified_by=admins[n].id)
+        for category, size in sizes.items()
+        for n in range(size)
+    )
+    db.add(SystemSetting(key="untouched", value="v", category=ConfigCategory.features))
+    await db.commit()
+
+    fastapi_app.dependency_overrides[require_super_admin] = lambda: admins[0]
+    try:
+        with count_selects(db.get_bind()) as small:
+            await client.get("/api/v1/admin/configurations?category=email")
+        with count_selects(db.get_bind()) as large:
+            response = await client.get("/api/v1/admin/configurations?category=features")
+    finally:
+        fastapi_app.dependency_overrides.pop(require_super_admin, None)
+
+    assert response.status_code == 200, response.text
+    (category,) = response.json()["data"]
+    names = {item["key"]: item["modified_by_username"] for item in category["configurations"]}
+    assert names == {"untouched": None, **{f"features_{n}": f"cfg{n}adm" for n in range(LARGE)}}
+    assert len(large) == len(small)
+
+
 # --- saving the distribution grid ----------------------------------------------------
 
 
@@ -232,6 +332,21 @@ def test_roster_generation_select_count_is_constant(db_sync, no_excel):
             roster = _generate(db_sync, *ids)
         assert roster.qualified_count == size
         assert {item.allocated_sub_type for item in roster.items} == {"nstc"}
+        counts.append(len(selects))
+    assert counts[0] == counts[1]
+
+
+def test_roster_regeneration_select_count_is_constant(db_sync, no_excel):
+    counts = []
+    for tag, size in (("rrs", SMALL), ("rrl", LARGE)):
+        scholarship_id, admin_id = _seed_distribution(db_sync, tag, size)
+        roster_id = _generate(db_sync, scholarship_id, admin_id).id
+        db_sync.expunge_all()
+        with count_selects(db_sync.get_bind()) as selects:
+            result = RosterRegenerationService(db_sync).regenerate_roster(
+                roster_id=roster_id, admin_user_id=admin_id, student_verification_enabled=False
+            )
+        assert result.rebuilt_items == size
         counts.append(len(selects))
     assert counts[0] == counts[1]
 
