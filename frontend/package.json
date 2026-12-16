@@ -152,10 +152,11 @@
     "postcss-selector-parser": ">=7.1.6",
     "serialize-javascript": ">=7.0.5",
     "socket.io-parser": "^4.2.7",
-    "engine.io": ">=6.6.10",
+    "engine.io": ">=6.6.12",
     "yaml": ">=2.8.3",
     "@tootallnate/once": ">=3.0.1",
-    "ws": ">=8.21.0",
-    "zod": ">=4.6.6"
+    "ws": ">=8.23.0",
+    "zod": ">=4.6.6",
+    "cross-spawn": "^7.1.0"
   }
 }
